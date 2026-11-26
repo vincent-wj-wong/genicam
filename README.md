@@ -5,6 +5,9 @@ GVCP and GVSP codecs, image layout, frame queues, and platform services.
 The demos add synthetic camera registers, a grayscale image source, and
 image file output.
 
+See [implementation status](docs/implementation-status.md) for completed
+features, verification results, and the remaining work.
+
 ## Build and run
 
 CMake 3.16 or newer is required. The Host SDK uses Expat and zlib. On Debian
@@ -116,8 +119,9 @@ Set `GC_BUILD_DEMOS=OFF` and `BUILD_TESTING=OFF` for a library-only build.
 
 ### GenTL Producer
 
-Extract the [EMVA GenTL 1.6 header](https://www.emva.org/wp-content/uploads/GenTL_v1_6.zip)
-and configure the optional Producer.
+Extract `GenTL.h` and pass its containing directory to
+`GC_GENTL_INCLUDE_DIR` when configuring the optional Producer.
+[EMVA GenTL 1.6 header archive](https://www.emva.org/wp-content/uploads/GenTL_v1_6.zip)
 
 ```sh
 cmake -S . -B build-gentl -DGC_BUILD_GENTL=ON \
@@ -126,14 +130,22 @@ cmake --build build-gentl
 ctest --test-dir build-gentl --output-on-failure
 ```
 
+The Producer builds against the official `GenTL.h`. It provides the
+standard function declarations, function pointer types, handles, macros,
+and error codes shared by Producers and Consumers. The repository's
+[internal.h](src/host/gentl/internal.h) includes it and declares the
+Producer's private state. A C or C++ GenTL Consumer uses the official
+header when compiling and loads the Producer's exported functions from
+the `.cti` at runtime. EMVA distributes `GenTL.h` separately from this
+SDK's installed `include/genicam/` headers.
+
 Load `build-gentl/genicam-gentl.cti` in a GenTL Consumer, or put its
 directory in `GENICAM_GENTL64_PATH` for a 64-bit Consumer that uses
 automatic discovery. The Producer uses the Host SDK for GigE discovery,
 remote XML and port access, and one stream. It delivers images and linear
 GenDC containers into contiguous buffers, with metadata and new-buffer events.
 The Producer exposes minimal local module XML and supports the GenTL 1.6 C
-ABI for this profile. Full GenTL SFNC local features, composite buffers, and
-per-flow buffer segments require additional implementation.
+ABI for this profile. See the [remaining work](docs/implementation-status.md#remaining-work).
 
 ## Public interfaces
 
@@ -193,8 +205,6 @@ before the service task checks the queue again.
   The host assembles data by absolute offset, handles mixed packets, and
   uses the final descriptor even if a preliminary one was transmitted.
   The SDK limits UDP GenDC containers to 64 MiB.
-- USB3 Vision, GVSP Chunk/Multipart, device events, and GVRSP/RDMA remain
-  future work.
 
 The sources identify their protocol and version. Refer to the
 [EMVA GenICam documents](https://www.emva.org/standards-technology/genicam/genicam-downloads/)
