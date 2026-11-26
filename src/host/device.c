@@ -68,6 +68,11 @@ int gc_stream_receive(struct gc_stream *stream, struct gc_frame *frame,
 	if (!stream || !frame || !frame->data || !frame->capacity)
 		return GC_INVALID;
 	frame->size = 0;
+	frame->parts = NULL;
+	frame->part_count = 0;
+	frame->chunk_offset = 0;
+	frame->chunk_size = 0;
+	frame->chunk_layout_id = 0;
 	return stream->ops->receive(stream->context, frame, timeout_ms);
 }
 

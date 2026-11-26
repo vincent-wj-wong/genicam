@@ -62,10 +62,16 @@
 #define GVSP_EXT_HEADER		20
 #define GVSP_IMAGE_LEADER	36
 #define GVSP_IMAGE_TRAILER	8
+#define GVSP_CHUNK_LEADER	12
+#define GVSP_CHUNK_TRAILER	8
+#define GVSP_EXT_CHUNK_FIELDS	8
+#define GVSP_LEGACY_CHUNK	5
+#define GVSP_CHUNK_BIT		0x4000
 #define GVSP_LEADER		1
 #define GVSP_TRAILER		2
 #define GVSP_DATA		3
 #define GVSP_ALL_IN		4
+#define GVSP_MULTIPART_DATA	7
 #define GVSP_EXTENDED		0x80
 
 struct gvcp_packet {
@@ -81,6 +87,7 @@ struct gvsp_packet {
 	size_t size;
 	uint64_t block;
 	uint32_t id;
+	uint32_t info;
 	unsigned int kind;
 	int extended;
 };

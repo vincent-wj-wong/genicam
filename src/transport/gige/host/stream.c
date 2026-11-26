@@ -1,6 +1,8 @@
 /* GigE Vision 1.2/2.x image and 3.0.00 section 25.4 GenDC reception. */
 #include "gige.h"
+#include "chunk.h"
 #include "gendc.h"
+#include "multipart.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +24,7 @@ struct gige_stream {
 	uint32_t gendc_packets;
 	uint32_t previous_config;
 	struct gendc_range *ranges;
+	struct multipart_rx multipart;
 	uint8_t packet[GEV_MAX_PACKET];
 	uint8_t seen[PACKET_BITMAP];
 	int running;
@@ -40,10 +43,13 @@ struct assembly {
 	size_t payload_size;
 	size_t received_size;
 	size_t expected_size;
+	size_t image_size;
 	uint64_t next_resend;
 	unsigned int resend_attempts;
+	uint16_t type;
 	int extended;
 	int active;
+	int chunks;
 };
 
 static int newer_block(uint64_t previous, const struct gvsp_packet *packet)
@@ -57,20 +63,38 @@ static int frame_leader(struct gige_stream *stream, struct assembly *assembly,
 			const struct gvsp_packet *packet, struct gc_frame *frame)
 {
 	size_t expected = 0;
+	uint16_t type;
 	int rc;
 
-	if (packet->id)
+	if (packet->size < 4)
+		return GC_PROTOCOL;
+	type = gc_be16(packet->body + 2);
+	if (packet->id &&
+	    (packet->extended || (type & ~GVSP_CHUNK_BIT) != GC_PAYLOAD_MULTIPART ||
+	     packet->id != (packet->info & 0xff)))
 		return GC_PROTOCOL;
 	memset(assembly, 0, sizeof(*assembly));
+	assembly->type = type;
 	assembly->frame.data = frame->data;
 	assembly->frame.capacity = frame->capacity;
 	assembly->frame.timestamp_hz = stream->device->timestamp_hz;
-	if (packet->size >= 4 && gc_be16(packet->body + 2) == GC_PAYLOAD_GENDC) {
+	if (type == GC_PAYLOAD_GENDC) {
 		if (!stream->gendc_packets)
 			return GC_UNSUPPORTED;
 		rc = gendc_read_leader(packet, &assembly->frame, &assembly->gendc);
 		if (rc)
 			return rc;
+	} else if ((type & ~GVSP_CHUNK_BIT) == GC_PAYLOAD_MULTIPART) {
+		rc = gige_multipart_leader(&stream->multipart, packet, &assembly->frame, type);
+		if (rc)
+			return rc;
+	} else if (type == GC_PAYLOAD_CHUNK) {
+		if (packet->size != GVSP_CHUNK_LEADER)
+			return GC_PROTOCOL;
+		assembly->frame.payload_type = GC_PAYLOAD_CHUNK;
+		assembly->frame.block_id = packet->block;
+		assembly->frame.timestamp = gc_be64(packet->body + 4);
+		assembly->chunks = 1;
 	} else {
 		rc = gvsp_read_image_leader(packet, &assembly->frame);
 		if (rc)
@@ -80,7 +104,10 @@ static int frame_leader(struct gige_stream *stream, struct assembly *assembly,
 			return rc;
 		if (expected > frame->capacity)
 			return GC_BUFFER_SMALL;
-		assembly->expected_size = expected;
+		assembly->chunks = type == GVSP_LEGACY_CHUNK || (type & GVSP_CHUNK_BIT);
+		assembly->image_size = expected;
+		if (!assembly->chunks)
+			assembly->expected_size = expected;
 	}
 	assembly->payload_size = stream->packet_size - GEV_UDP_OVERHEAD -
 				 (packet->extended ? GVSP_EXT_HEADER : GVSP_HEADER);
@@ -97,6 +124,7 @@ static int frame_data(struct gige_stream *stream, struct assembly *assembly,
 	uint32_t id = packet->id;
 	size_t offset;
 	size_t end;
+	size_t copy;
 	uint8_t *word;
 	uint8_t bit;
 
@@ -109,13 +137,17 @@ static int frame_data(struct gige_stream *stream, struct assembly *assembly,
 	end = offset + packet->size;
 	if (end > GC_IMAGE_LIMIT)
 		return GC_PROTOCOL;
-	if (assembly->expected_size &&
+	if (!assembly->chunks && assembly->expected_size &&
 	    (end > assembly->expected_size ||
 	     (packet->size < assembly->payload_size &&
 	      end != assembly->expected_size)))
 		return GC_PROTOCOL;
-	if (end > assembly->frame.capacity)
+	if (offset >= assembly->frame.capacity ||
+	    (!assembly->chunks && end > assembly->frame.capacity))
 		return GC_BUFFER_SMALL;
+	copy = assembly->frame.capacity - offset;
+	if (copy > packet->size)
+		copy = packet->size;
 	if ((assembly->short_packet && id > assembly->short_packet) ||
 	    (packet->size < assembly->payload_size && id < assembly->last_data))
 		return GC_PROTOCOL;
@@ -127,7 +159,7 @@ static int frame_data(struct gige_stream *stream, struct assembly *assembly,
 		return GC_OK;
 	}
 
-	memcpy((uint8_t *)assembly->frame.data + offset, packet->body, packet->size);
+	memcpy((uint8_t *)assembly->frame.data + offset, packet->body, copy);
 	*word |= bit;
 	if (id > assembly->last_data) {
 		assembly->last_data = id;
@@ -142,15 +174,28 @@ static int frame_data(struct gige_stream *stream, struct assembly *assembly,
 static int frame_trailer(struct assembly *assembly,
 			 const struct gvsp_packet *packet)
 {
+	int rc;
+
 	if (packet->id < 2 ||
 	    packet->id > PACKET_LIMIT ||
 	    packet->id <= assembly->last_data ||
 	    (assembly->trailer && assembly->trailer != packet->id) ||
 	    (assembly->short_packet && assembly->short_packet != packet->id - 1))
 		return GC_PROTOCOL;
-	if (gvsp_read_image_trailer(packet->body, packet->size,
-				    assembly->frame.height))
+	if (assembly->trailer)
+		return GC_OK;
+	if (assembly->chunks) {
+		if (packet->size < 4 || gc_be16(packet->body + 2) != assembly->type)
+			return GC_PROTOCOL;
+		rc = gige_chunk_trailer(&assembly->frame, packet->body, packet->size);
+		if (rc)
+			return rc;
+		assembly->expected_size = assembly->frame.chunk_size;
+	} else if (gvsp_read_image_trailer(packet->body, packet->size,
+					   assembly->frame.height) ||
+		   (gc_be16(packet->body + 2) & GVSP_CHUNK_BIT)) {
 		return GC_PROTOCOL;
+	}
 	if (assembly->expected_size &&
 	    (assembly->expected_size - 1) / assembly->payload_size + 2 !=
 	    packet->id)
@@ -164,32 +209,47 @@ static int packet_seen(const struct gige_stream *stream, uint32_t id)
 	return stream->seen[id / 8] & (1U << (id % 8));
 }
 
-static int assemble_gendc(struct gige_stream *stream, struct assembly *assembly,
-			   const struct gvsp_packet *packet)
+static int assemble_offset(struct gige_stream *stream, struct assembly *assembly,
+			    const struct gvsp_packet *packet)
 {
 	uint32_t id = packet->id;
+	int multipart = assembly->frame.payload_type == GC_PAYLOAD_MULTIPART;
+	uint32_t limit = multipart ? PACKET_LIMIT : stream->gendc_packets;
 	int rc;
 
-	if (!id || id >= stream->gendc_packets)
+	if (!id || id >= limit)
 		return GC_PROTOCOL;
 	if (packet->kind == GVSP_TRAILER) {
 		if (id < 2 || id <= assembly->last_data ||
-		    (assembly->trailer && id != assembly->trailer) ||
-		    packet->size != GVSP_GENDC_TRAILER_SIZE ||
-		    gc_be16(packet->body + 2) != GC_PAYLOAD_GENDC)
+		    (assembly->trailer && id != assembly->trailer))
 			return GC_PROTOCOL;
+		if (assembly->trailer)
+			return GC_OK;
+		if (multipart) {
+			rc = gige_multipart_trailer(&stream->multipart, packet,
+						     &assembly->frame, assembly->type);
+			if (rc)
+				return rc;
+		} else if (packet->size != GVSP_GENDC_TRAILER_SIZE ||
+			   gc_be16(packet->body + 2) != GC_PAYLOAD_GENDC) {
+			return GC_PROTOCOL;
+		}
 		assembly->trailer = id;
 		return GC_OK;
 	}
-	if (packet->kind != GVSP_GENDC_DATA || packet->size > assembly->payload_size ||
+	if (packet->kind != (multipart ? GVSP_MULTIPART_DATA : GVSP_GENDC_DATA) ||
+	    packet->size > assembly->payload_size ||
 	    (assembly->trailer && id >= assembly->trailer))
 		return GC_PROTOCOL;
 	if (packet_seen(stream, id)) {
 		stream->stats.duplicates++;
 		return GC_OK;
 	}
-	rc = gendc_read_data(packet, &assembly->frame, &assembly->gendc,
-			     &stream->ranges[id - 1]);
+	if (multipart)
+		rc = gige_multipart_data(&stream->multipart, packet, &assembly->frame, limit);
+	else
+		rc = gendc_read_data(packet, &assembly->frame, &assembly->gendc,
+				     &stream->ranges[id - 1]);
 	if (rc)
 		return rc;
 	stream->seen[id / 8] |= (uint8_t)(1U << (id % 8));
@@ -202,32 +262,60 @@ static int assemble_gendc(struct gige_stream *stream, struct assembly *assembly,
 static int frame_all_in(struct gige_stream *stream, const struct gvsp_packet *packet,
 			 struct gc_frame *frame)
 {
-	const size_t headers = GVSP_IMAGE_LEADER + GVSP_IMAGE_TRAILER;
 	struct gc_frame image = { .data = frame->data, .capacity = frame->capacity };
-	size_t expected;
+	size_t leader = GVSP_IMAGE_LEADER;
+	size_t trailer = GVSP_IMAGE_TRAILER;
+	const uint8_t *body = packet->body;
+	size_t expected = 0;
 	size_t size;
+	uint16_t type;
+	int chunks;
 	int rc;
 
-	if (packet->size <= headers || packet->id)
+	if (packet->size < 4 || packet->id)
 		return GC_PROTOCOL;
-	rc = gvsp_read_image_leader(packet, &image);
-	if (rc)
-		return rc;
-	rc = gvsp_read_image_trailer(packet->body + GVSP_IMAGE_LEADER,
-				     GVSP_IMAGE_TRAILER, image.height);
-	if (rc)
-		return rc;
-	size = packet->size - headers;
+	type = gc_be16(body + 2);
+	chunks = type == GC_PAYLOAD_CHUNK || type == GVSP_LEGACY_CHUNK ||
+		 (type & GVSP_CHUNK_BIT);
+	if (type == GC_PAYLOAD_CHUNK) {
+		leader = GVSP_CHUNK_LEADER;
+		trailer = GVSP_CHUNK_TRAILER;
+	} else if (chunks) {
+		trailer += GVSP_EXT_CHUNK_FIELDS;
+	}
+	if (packet->size <= leader + trailer || gc_be16(body + leader + 2) != type)
+		return GC_PROTOCOL;
+	if (type == GC_PAYLOAD_CHUNK) {
+		image.block_id = packet->block;
+		image.timestamp = gc_be64(body + 4);
+		image.payload_type = GC_PAYLOAD_CHUNK;
+	} else {
+		rc = gvsp_read_image_leader(packet, &image);
+		if (rc)
+			return rc;
+		rc = gc_image_layout(&image, &expected);
+		if (rc && rc != GC_UNSUPPORTED)
+			return rc;
+	}
+	size = packet->size - leader - trailer;
+	if (chunks) {
+		rc = gige_chunk_trailer(&image, body + leader, trailer);
+		if (rc)
+			return rc;
+		if (size < image.chunk_size)
+			return GC_PROTOCOL;
+		size = image.chunk_size;
+	} else if (gvsp_read_image_trailer(body + leader, trailer, image.height) ||
+		   (expected && expected != size)) {
+		return GC_PROTOCOL;
+	}
 	if (size > frame->capacity)
 		return GC_BUFFER_SMALL;
-	rc = gc_image_layout(&image, &expected);
-	if (rc && rc != GC_UNSUPPORTED)
-		return rc;
-	if (!rc && expected != size)
-		return GC_PROTOCOL;
 	image.size = size;
 	image.timestamp_hz = stream->device->timestamp_hz;
-	memcpy(image.data, packet->body + headers, size);
+	memcpy(image.data, body + leader + trailer, size);
+	if (chunks && gige_validate_chunks(&image, expected))
+		return GC_PROTOCOL;
 	*frame = image;
 	return GC_OK;
 }
@@ -266,8 +354,8 @@ static int assemble(struct gige_stream *stream, struct assembly *assembly,
 	if (!assembly->active || assembly->frame.block_id != packet->block ||
 	    assembly->extended != packet->extended)
 		return GC_OK;
-	if (assembly->gendc.max_size) {
-		rc = assemble_gendc(stream, assembly, packet);
+	if (assembly->gendc.max_size || assembly->frame.payload_type == GC_PAYLOAD_MULTIPART) {
+		rc = assemble_offset(stream, assembly, packet);
 	} else {
 		switch (packet->kind) {
 		case GVSP_DATA:
@@ -287,6 +375,24 @@ static int assemble(struct gige_stream *stream, struct assembly *assembly,
 		if (assembly->gendc.max_size) {
 			rc = gendc_finish(&assembly->frame, &assembly->gendc, stream->ranges,
 					  assembly->received);
+			if (rc) {
+				assembly->active = 0;
+				stream->stats.incomplete++;
+				return rc;
+			}
+		} else if (assembly->frame.payload_type == GC_PAYLOAD_MULTIPART) {
+			rc = gige_multipart_finish(&stream->multipart, &assembly->frame,
+						    assembly->received);
+			if (rc) {
+				assembly->active = 0;
+				stream->stats.incomplete++;
+				return rc;
+			}
+		} else if (assembly->chunks) {
+			if (assembly->received_size < assembly->expected_size)
+				return GC_PROTOCOL;
+			assembly->frame.size = assembly->expected_size;
+			rc = gige_validate_chunks(&assembly->frame, assembly->image_size);
 			if (rc) {
 				assembly->active = 0;
 				stream->stats.incomplete++;
@@ -397,7 +503,7 @@ static int stream_receive(void *context, struct gc_frame *frame,
 	return rc;
 }
 
-static int restore_gendc(struct gige_stream *stream)
+static int restore_payload_config(struct gige_stream *stream)
 {
 	int rc;
 
@@ -422,38 +528,50 @@ static int reset_stream(struct gige_stream *stream)
 			return rc;
 		stream->port_pending = 0;
 	}
-	return restore_gendc(stream);
+	return restore_payload_config(stream);
 }
 
-static int enable_gendc(struct gige_stream *stream)
+static int enable_payloads(struct gige_stream *stream)
 {
 	struct gc_device *dev = &stream->device->device;
 	struct gendc_range *ranges;
 	uint32_t capability;
 	uint32_t config;
+	uint32_t requested = 0;
 	uint32_t count;
 	int rc;
 
 	rc = gc_device_read_register(dev, GEV_STREAM_CAPABILITY, &capability);
 	if ((rc == GC_NOT_FOUND || rc == GC_UNSUPPORTED) &&
-	    stream->device->enable_gendc == GC_GIGE_GENDC_IF_AVAILABLE)
+	    stream->device->enable_gendc != GC_GIGE_GENDC_REQUIRE)
 		return GC_OK;
 	if (rc)
 		return rc;
-	if ((capability & (GEV_GENDC_MODE | GEV_MAX_PACKETS_SUPPORT)) !=
-	    (GEV_GENDC_MODE | GEV_MAX_PACKETS_SUPPORT))
-		return stream->device->enable_gendc == GC_GIGE_GENDC_IF_AVAILABLE ?
-		       GC_OK : GC_UNSUPPORTED;
+	if (stream->device->enable_gendc) {
+		if ((capability & (GEV_GENDC_MODE | GEV_MAX_PACKETS_SUPPORT)) ==
+		    (GEV_GENDC_MODE | GEV_MAX_PACKETS_SUPPORT))
+			requested |= GEV_GENDC_MODE;
+		else if (stream->device->enable_gendc == GC_GIGE_GENDC_REQUIRE)
+			return GC_UNSUPPORTED;
+	}
+	if (stream->device->enable_multipart && (capability & GEV_MULTIPART_MODE))
+		requested |= capability & (GEV_MULTIPART_MODE | GEV_LARGE_HEADERS);
+	if (stream->device->enable_legacy_chunks)
+		requested |= capability & GEV_LEGACY_CHUNK;
+	if (!requested)
+		return GC_OK;
 	rc = gc_device_read_register(dev, GEV_STREAM_CONFIG, &config);
 	if (rc)
 		return rc;
-	if (!(config & GEV_GENDC_MODE)) {
-		rc = gc_device_write_register(dev, GEV_STREAM_CONFIG, config | GEV_GENDC_MODE);
+	if ((config & requested) != requested) {
+		rc = gc_device_write_register(dev, GEV_STREAM_CONFIG, config | requested);
 		if (rc)
 			return rc;
 		stream->previous_config = config;
 		stream->restore_config = 1;
 	}
+	if (!(requested & GEV_GENDC_MODE))
+		return GC_OK;
 	rc = gc_device_read_register(dev, GEV_STREAM_MAX_PACKETS, &count);
 	if (rc)
 		return rc;
@@ -512,8 +630,8 @@ static int stream_start(void *context)
 	if (!rc)
 		rc = gc_device_write_register(&dev->device, GEV_STREAM_IP,
 					     stream->local.address);
-	if (!rc && dev->enable_gendc)
-		rc = enable_gendc(stream);
+	if (!rc && (dev->enable_gendc || dev->enable_multipart || dev->enable_legacy_chunks))
+		rc = enable_payloads(stream);
 	if (!rc) {
 		stream->port_pending = 1;
 		rc = gc_device_write_register(&dev->device, GEV_STREAM_PORT,
@@ -561,6 +679,7 @@ static void stream_close(void *context)
 	dev->stream_open = 0;
 	osal_mutex_unlock(dev->lock);
 	free(stream->ranges);
+	free(stream->multipart.ranges);
 	free(stream);
 }
 

@@ -15,6 +15,9 @@
 #define GEV_GENDC_FLOW_ADDRESS	8
 #define GEV_GENDC_FLOW_SIZE	12
 #define GEV_GENDC_MODE		(1U << 7)
+#define GEV_MULTIPART_MODE	(1U << 6)
+#define GEV_LARGE_HEADERS	(1U << 5)
+#define GEV_LEGACY_CHUNK		(1U << 0)
 #define GEV_MAX_PACKETS_SUPPORT	(1U << 8)
 
 #define GVSP_GENDC_DATA		8

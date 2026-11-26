@@ -143,9 +143,27 @@ Load `build-gentl/genicam-gentl.cti` in a GenTL Consumer, or put its
 directory in `GENICAM_GENTL64_PATH` for a 64-bit Consumer that uses
 automatic discovery. The Producer uses the Host SDK for GigE discovery,
 remote XML and port access, and one stream. It delivers images and linear
-GenDC containers into contiguous buffers, with metadata and new-buffer events.
+GenDC containers into contiguous buffers. Consumers can announce composite
+buffers for GenDC flows, query segment metadata, and retrieve GVSP Chunk and
+Multipart metadata. The Producer exposes stream errors, new-buffer events,
+and remote-device events when the camera provides a message channel.
 The Producer exposes minimal local module XML and supports the GenTL 1.6 C
 ABI for this profile. See the [remaining work](docs/implementation-status.md#remaining-work).
+
+### Transport separation
+
+GenTL enumerates and opens devices through the Host transport registry.
+Each backend supplies its discovery, identity, stream metadata, and event
+operations. Opened devices and streams use the common Host interfaces for
+port access and acquisition. Only the GigE adapter knows about IPv4,
+bootstrap registers, and GVCP/GVSP packet formats.
+
+The registry currently includes GigE Vision. A USB3 Vision implementation
+can register a Host adapter and supply the same device and stream
+operations. The GenTL module reports the transport type for each interface
+and device. See [Host transport interface](src/host/transport.h),
+[registry](src/host/transport.c), and
+[GigE adapter](src/transport/gige/host/transport.c).
 
 ## Public interfaces
 
@@ -157,6 +175,7 @@ ABI for this profile. See the [remaining work](docs/implementation-status.md#rem
 | `sfnc.h` | Names for common standardized features |
 | `pfnc.h` | Lookup and row-size calculation for supported pixel formats |
 | `gendc.h` | GenDC container views, image containers, and prefetch encoding |
+| `gige/chunk.h`, `gige/event.h` | GVSP chunk tags and the GVCP message channel |
 | `genicam.h`, `gige.h` | Compatibility includes for existing applications |
 
 The [Host demo](demo/host/control.c) opens a device, loads its node map,
@@ -189,6 +208,9 @@ before the service task checks the queue again.
   IDs, all-in image reception, out-of-order data after a leader, duplicate
   detection, and bounded resend requests. The Camera uses classic IDs and
   may keep its last frame in application storage for resend.
+- The Host receives standalone Chunk, Extended Chunk images, and GVSP
+  Multipart. The Host opens a GVCP message channel for camera events.
+  The low-level Camera API can send events and retry unacknowledged messages.
 - GenApi 2.1.1 subset, tested with schema 1.1. Supports XML and ZIP descriptions, integer and masked
   registers, float and string registers, byte-array reads, integer and float features, booleans,
   enumerations, commands, access predicates, and a subset of Converter and
@@ -228,4 +250,7 @@ access, control contention, pending acknowledgements, frame assembly and
 resend, buffer ownership and shutdown, and GenDC encoding, parsing,
 capability negotiation, out-of-order packets, and extended-ID resend.
 With the optional Producer enabled, Linux tests also cover CTI discovery,
-exclusive control, XML retrieval, buffer ownership, and acquisition events.
+exclusive control, XML retrieval, Chunk and Multipart buffers, and
+acquisition and remote-device events. A memory transport exercises
+GenTL discovery, virtual segments, and delivery into a two-flow
+composite buffer without using GigE.

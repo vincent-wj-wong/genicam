@@ -29,6 +29,7 @@ int gvsp_decode(const uint8_t *buffer, size_t size, struct gvsp_packet *packet)
 		return GC_PROTOCOL;
 
 	packet->kind = buffer[4] & 0x7f;
+	packet->info = gc_be32(buffer + 4) & 0xffffff;
 	packet->block = packet->extended ? gc_be64(buffer + 8) : gc_be16(buffer + 2);
 	packet->id = packet->extended ? gc_be32(buffer + 16) :
 					 (gc_be32(buffer + 4) & 0xffffff);
@@ -61,7 +62,8 @@ int gvsp_read_image_leader(const struct gvsp_packet *packet, struct gc_frame *fr
 
 	if (packet->size < 4)
 		return GC_PROTOCOL;
-	if (gc_be16(data + 2) != GC_PAYLOAD_IMAGE)
+	if ((gc_be16(data + 2) & ~GVSP_CHUNK_BIT) != GC_PAYLOAD_IMAGE &&
+	    gc_be16(data + 2) != GVSP_LEGACY_CHUNK)
 		return GC_UNSUPPORTED;
 	/* Aravis 0.8.20 omits the padding fields in classic leader packets. */
 	if (packet->size < GVSP_IMAGE_LEADER &&
@@ -102,7 +104,8 @@ int gvsp_read_image_trailer(const uint8_t *data, size_t size, uint32_t height)
 {
 	uint32_t transmitted_height;
 
-	if (size < GVSP_IMAGE_TRAILER || gc_be16(data + 2) != GC_PAYLOAD_IMAGE)
+	if (size < GVSP_IMAGE_TRAILER ||
+	    (gc_be16(data + 2) & ~GVSP_CHUNK_BIT) != GC_PAYLOAD_IMAGE)
 		return GC_PROTOCOL;
 	transmitted_height = gc_be32(data + 4);
 	/* Some legacy transmitters leave the image height unset. */

@@ -37,6 +37,8 @@ struct gc_gige_options {
 	int monitor;
 	int enable_gendc;	/* enum gc_gige_gendc_mode */
 	int exclusive;		/* Request exclusive control. */
+	int enable_multipart;	/* Enable Multipart when advertised. */
+	int enable_legacy_chunks;
 };
 
 /* A NULL address broadcasts on the selected or available interfaces. */

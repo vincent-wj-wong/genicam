@@ -49,6 +49,7 @@ struct gc_gige_server_config {
 	/* Optional read callback range for the prefetch descriptor. */
 	uint32_t gendc_descriptor_address;
 	uint32_t gendc_descriptor_size;
+	int enable_events;
 };
 
 /* XML, callback context, and resend workspace live until close. */
@@ -58,6 +59,10 @@ int gc_gige_server_open(const struct gc_gige_server_config *config,
 int gc_gige_server_poll(struct gc_gige_server *server, unsigned int timeout_ms);
 int gc_gige_server_send(struct gc_gige_server *server,
 			const struct gc_frame *frame);
+/* Call serially with poll and send. Acknowledged events may wait for retries. */
+int gc_gige_server_send_event(struct gc_gige_server *server, uint16_t id,
+			      uint16_t stream_index, uint64_t block_id, uint64_t timestamp,
+			      const void *data, size_t size);
 void gc_gige_server_close(struct gc_gige_server *server);
 
 #ifdef __cplusplus

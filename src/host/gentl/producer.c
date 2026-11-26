@@ -1,7 +1,5 @@
-/* GenICam GenTL 1.6 sections 5 and 6, GigE Vision system and device modules. */
+/* GenICam GenTL 1.6 sections 5 and 6, system and device modules. */
 #include "internal.h"
-
-#include "transport/gige/wire/protocol.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
@@ -103,6 +101,36 @@ GC_API GCGetLastError(GC_ERROR *error, char *data, size_t *size)
 	return tl_string(NULL, data, size, message);
 }
 
+static const struct gc_host_transport *module_transport(const void *handle)
+{
+	switch (*(const enum tl_kind *)handle) {
+	case TL_INTERFACE:
+		return ((const struct tl_interface *)handle)->link.transport;
+	case TL_DEVICE:
+		return tl_device_transport(handle);
+	case TL_REMOTE:
+		return tl_device_transport(((const struct tl_remote *)handle)->parent);
+	case TL_STREAM:
+		return tl_device_transport(((const struct tl_stream *)handle)->parent);
+	default:
+		return gc_host_transports[1] ? NULL : gc_host_transports[0];
+	}
+}
+
+const char *tl_transport_name(const void *handle)
+{
+	const struct gc_host_transport *transport = module_transport(handle);
+
+	return transport ? transport->name : TLTypeMixedName;
+}
+
+enum gc_transport_type tl_transport_type(const void *handle)
+{
+	const struct gc_host_transport *transport = module_transport(handle);
+
+	return transport ? transport->type : GC_TRANSPORT_MIXED;
+}
+
 GC_API GCGetInfo(TL_INFO_CMD cmd, INFO_DATATYPE *type, void *data, size_t *size)
 {
 	char path[4096];
@@ -120,7 +148,7 @@ GC_API GCGetInfo(TL_INFO_CMD cmd, INFO_DATATYPE *type, void *data, size_t *size)
 	case TL_INFO_VERSION:
 		return TL_STR(TL_VERSION);
 	case TL_INFO_TLTYPE:
-		return TL_STR(TLTypeGEVName);
+		return TL_STR(gc_host_transports[1] ? TLTypeMixedName : gc_host_transports[0]->name);
 	case TL_INFO_NAME:
 		return TL_STR(TL_NAME);
 	case TL_INFO_PATHNAME:
@@ -195,23 +223,35 @@ GC_API TLGetInfo(TL_HANDLE system, TL_INFO_CMD cmd, INFO_DATATYPE *type,
 GC_API TLUpdateInterfaceList(TL_HANDLE handle, bool8_t *changed, uint64_t timeout)
 {
 	struct tl_system *system = handle;
-	struct osal_interface interfaces[TL_MAX_INTERFACES];
-	char found[TL_MAX_INTERFACES][GC_GIGE_IPV4_SIZE] = { 0 };
-	size_t count;
+	struct gc_transport_interface found[TL_MAX_INTERFACES] = { 0 };
+	const struct gc_host_transport *const *transport;
+	size_t count = 0;
+	size_t added;
 	size_t i;
-	int rc;
+	int rc = GC_OK;
 
-	(void)timeout;
 	if (!tl_is(system, TL_SYSTEM))
 		return tl_result(GC_ERR_INVALID_HANDLE);
 	osal_mutex_lock(system->lock);
-	rc = osal_ipv4_interfaces(interfaces, TL_MAX_INTERFACES, &count);
+	for (transport = gc_host_transports; *transport; transport++) {
+		added = 0;
+		rc = (*transport)->interfaces(found + count, TL_MAX_INTERFACES - count,
+					     &added, tl_timeout(timeout));
+		if (rc)
+			break;
+		if (added > TL_MAX_INTERFACES - count) {
+			rc = GC_PROTOCOL;
+			break;
+		}
+		count += added;
+	}
 	if (!rc) {
-		for (i = 0; i < count; i++)
-			osal_ipv4_format(interfaces[i].address, found[i]);
-		if (changed)
-			*changed = count != system->count ||
-				   memcmp(system->interfaces, found, sizeof(found));
+		if (changed) {
+			*changed = count != system->count;
+			for (i = 0; i < count && !*changed; i++)
+				*changed = found[i].transport != system->interfaces[i].transport ||
+					   strcmp(found[i].id, system->interfaces[i].id);
+		}
 		memcpy(system->interfaces, found, sizeof(found));
 		system->count = count;
 	}
@@ -241,32 +281,34 @@ GC_API TLGetInterfaceID(TL_HANDLE handle, uint32_t index, char *data, size_t *si
 	if (!tl_is(system, TL_SYSTEM))
 		return tl_result(GC_ERR_INVALID_HANDLE);
 	osal_mutex_lock(system->lock);
-	rc = index < system->count ? tl_string(NULL, data, size, system->interfaces[index]) :
+	rc = index < system->count ? tl_string(NULL, data, size, system->interfaces[index].id) :
 				     tl_result(GC_ERR_INVALID_INDEX);
 	osal_mutex_unlock(system->lock);
 	return rc;
 }
 
-static int interface_exists(const struct tl_system *system, const char *address)
+static const struct gc_transport_interface *find_interface(const struct tl_system *system,
+							     const char *id)
 {
 	size_t i;
 
 	for (i = 0; i < system->count; i++) {
-		if (!strcmp(address, system->interfaces[i]))
-			return 1;
+		if (!strcmp(id, system->interfaces[i].id))
+			return &system->interfaces[i];
 	}
-	return 0;
+	return NULL;
 }
 
-static GC_ERROR interface_info(const char *address, INTERFACE_INFO_CMD cmd,
-				 INFO_DATATYPE *type, void *data, size_t *size)
+static GC_ERROR interface_info(const struct gc_transport_interface *interface,
+				 INTERFACE_INFO_CMD cmd, INFO_DATATYPE *type,
+				 void *data, size_t *size)
 {
 	switch (cmd) {
 	case INTERFACE_INFO_ID:
 	case INTERFACE_INFO_DISPLAYNAME:
-		return TL_STR(address);
+		return TL_STR(interface->id);
 	case INTERFACE_INFO_TLTYPE:
-		return TL_STR(TLTypeGEVName);
+		return TL_STR(interface->transport->name);
 	default:
 		return tl_result(GC_ERR_INVALID_PARAMETER);
 	}
@@ -276,6 +318,7 @@ GC_API TLGetInterfaceInfo(TL_HANDLE handle, const char *address, INTERFACE_INFO_
 			    INFO_DATATYPE *type, void *data, size_t *size)
 {
 	struct tl_system *system = handle;
+	const struct gc_transport_interface *interface;
 	GC_ERROR rc;
 
 	if (!tl_is(system, TL_SYSTEM))
@@ -283,8 +326,9 @@ GC_API TLGetInterfaceInfo(TL_HANDLE handle, const char *address, INTERFACE_INFO_
 	if (!address)
 		return tl_result(GC_ERR_INVALID_PARAMETER);
 	osal_mutex_lock(system->lock);
-	rc = interface_exists(system, address) ? interface_info(address, cmd, type, data, size) :
-						 tl_result(GC_ERR_INVALID_ID);
+	interface = find_interface(system, address);
+	rc = interface ? interface_info(interface, cmd, type, data, size) :
+			 tl_result(GC_ERR_INVALID_ID);
 	osal_mutex_unlock(system->lock);
 	return rc;
 }
@@ -293,6 +337,7 @@ GC_API TLOpenInterface(TL_HANDLE handle, const char *address, IF_HANDLE *result)
 {
 	struct tl_system *system = handle;
 	struct tl_interface *iface;
+	const struct gc_transport_interface *interface;
 
 	if (!tl_is(system, TL_SYSTEM))
 		return tl_result(GC_ERR_INVALID_HANDLE);
@@ -300,12 +345,13 @@ GC_API TLOpenInterface(TL_HANDLE handle, const char *address, IF_HANDLE *result)
 		return tl_result(GC_ERR_INVALID_PARAMETER);
 	*result = NULL;
 	osal_mutex_lock(system->lock);
-	if (!interface_exists(system, address)) {
+	interface = find_interface(system, address);
+	if (!interface) {
 		osal_mutex_unlock(system->lock);
 		return tl_result(GC_ERR_INVALID_ID);
 	}
 	for (iface = system->children; iface; iface = iface->next) {
-		if (!strcmp(iface->address, address)) {
+		if (!strcmp(iface->link.id, address)) {
 			osal_mutex_unlock(system->lock);
 			return tl_result(GC_ERR_RESOURCE_IN_USE);
 		}
@@ -317,7 +363,7 @@ GC_API TLOpenInterface(TL_HANDLE handle, const char *address, IF_HANDLE *result)
 	}
 	iface->kind = TL_INTERFACE;
 	iface->parent = system;
-	snprintf(iface->address, sizeof(iface->address), "%s", address);
+	iface->link = *interface;
 	iface->next = system->children;
 	system->children = iface;
 	osal_mutex_unlock(system->lock);
@@ -368,24 +414,23 @@ GC_API IFGetInfo(IF_HANDLE handle, INTERFACE_INFO_CMD cmd, INFO_DATATYPE *type,
 
 	if (!tl_is(iface, TL_INTERFACE))
 		return tl_result(GC_ERR_INVALID_HANDLE);
-	return interface_info(iface->address, cmd, type, data, size);
+	return interface_info(&iface->link, cmd, type, data, size);
 }
 
 GC_API IFUpdateDeviceList(IF_HANDLE handle, bool8_t *changed, uint64_t timeout)
 {
 	struct tl_interface *iface = handle;
-	struct gc_gige_options options = { .timeout_ms = tl_timeout(timeout) };
-	struct gc_gige_device_info found[TL_MAX_DEVICES] = { 0 };
-	size_t count;
+	struct gc_transport_device found[TL_MAX_DEVICES] = { 0 };
+	size_t count = 0;
 	int rc;
 
 	if (!tl_is(iface, TL_INTERFACE))
 		return tl_result(GC_ERR_INVALID_HANDLE);
-	options.interface = iface->address;
 	osal_mutex_lock(iface->parent->lock);
-	rc = gc_gige_discover(&options, found, TL_MAX_DEVICES, &count);
-	if (rc == GC_NOT_FOUND)
-		rc = GC_OK;
+	rc = iface->link.transport->discover(iface->link.id, found, TL_MAX_DEVICES,
+					    &count, tl_timeout(timeout));
+	if (count > TL_MAX_DEVICES)
+		rc = GC_PROTOCOL;
 	if (!rc || rc == GC_BUFFER_SMALL) {
 		if (changed)
 			*changed = count != iface->count ||
@@ -419,44 +464,44 @@ GC_API IFGetDeviceID(IF_HANDLE handle, uint32_t index, char *data, size_t *size)
 	if (!tl_is(iface, TL_INTERFACE))
 		return tl_result(GC_ERR_INVALID_HANDLE);
 	osal_mutex_lock(iface->parent->lock);
-	rc = index < iface->count ? tl_string(NULL, data, size, iface->devices[index].address) :
+	rc = index < iface->count ? tl_string(NULL, data, size, iface->devices[index].id) :
 				    tl_result(GC_ERR_INVALID_INDEX);
 	osal_mutex_unlock(iface->parent->lock);
 	return rc;
 }
 
-static const struct gc_gige_device_info *find_device(struct tl_interface *iface,
+static const struct gc_transport_device *find_device(struct tl_interface *iface,
 						      const char *id)
 {
 	size_t i;
 
 	for (i = 0; i < iface->count; i++) {
-		if (!strcmp(id, iface->devices[i].address))
+		if (!strcmp(id, iface->devices[i].id))
 			return &iface->devices[i];
 	}
 	return NULL;
 }
 
-static GC_ERROR device_info(const struct gc_gige_device_info *info, struct tl_device *dev,
+static GC_ERROR device_info(const struct gc_host_transport *transport,
+			      const struct gc_transport_device *info, struct tl_device *dev,
 			      DEVICE_INFO_CMD cmd, INFO_DATATYPE *type, void *data, size_t *size)
 {
-	char display[90];
-	char value[33] = { 0 };
-	uint32_t high;
-	uint32_t low;
+	char display[2 * GC_TRANSPORT_NAME_SIZE + GC_TRANSPORT_ID_SIZE + 4];
+	char value[GC_TRANSPORT_NAME_SIZE] = { 0 };
+	uint64_t hz;
 
 	switch (cmd) {
 	case DEVICE_INFO_ID:
-		return TL_STR(info->address);
+		return TL_STR(info->id);
 	case DEVICE_INFO_VENDOR:
 		return TL_STR(info->manufacturer);
 	case DEVICE_INFO_MODEL:
 		return TL_STR(info->model);
 	case DEVICE_INFO_TLTYPE:
-		return TL_STR(TLTypeGEVName);
+		return TL_STR(transport->name);
 	case DEVICE_INFO_DISPLAYNAME:
 		snprintf(display, sizeof(display), "%s %s (%s)", info->manufacturer,
-			 info->model, info->address);
+			 info->model, info->id);
 		return TL_STR(display);
 	case DEVICE_INFO_ACCESS_STATUS:
 		return TL_NUM(INT32, int32_t, !dev ? DEVICE_ACCESS_STATUS_UNKNOWN :
@@ -466,19 +511,17 @@ static GC_ERROR device_info(const struct gc_gige_device_info *info, struct tl_de
 		return TL_STR(info->serial);
 	case DEVICE_INFO_USER_DEFINED_NAME:
 	case DEVICE_INFO_VERSION:
-		if (!dev)
-			return TL_STR(cmd == DEVICE_INFO_VERSION ? info->device_version :
-								 info->user_name);
-		if (gc_device_read(dev->device, cmd == DEVICE_INFO_VERSION ? GEV_DEVICE_VERSION :
-				   GEV_USER_NAME, value,
-				   cmd == DEVICE_INFO_VERSION ? 32 : 16))
+		if (!dev || !transport->read_identity)
+			return TL_STR(cmd == DEVICE_INFO_VERSION ? info->version : info->user_name);
+		if (transport->read_identity(dev->device, cmd == DEVICE_INFO_USER_DEFINED_NAME,
+					     value, sizeof(value)))
 			return tl_result(GC_ERR_NOT_AVAILABLE);
 		return TL_STR(value);
 	case DEVICE_INFO_TIMESTAMP_FREQUENCY:
-		if (!dev || gc_device_read_register(dev->device, GEV_TICK_HI, &high) ||
-		    gc_device_read_register(dev->device, GEV_TICK_LO, &low))
+		if (!dev || !transport->timestamp_frequency ||
+		    transport->timestamp_frequency(dev->device, &hz))
 			return tl_result(GC_ERR_NOT_AVAILABLE);
-		return TL_NUM(UINT64, uint64_t, (uint64_t)high << 32 | low);
+		return TL_NUM(UINT64, uint64_t, hz);
 	default:
 		return tl_result(GC_ERR_NOT_AVAILABLE);
 	}
@@ -488,7 +531,7 @@ GC_API IFGetDeviceInfo(IF_HANDLE handle, const char *id, DEVICE_INFO_CMD cmd,
 			INFO_DATATYPE *type, void *data, size_t *size)
 {
 	struct tl_interface *iface = handle;
-	const struct gc_gige_device_info *info;
+	const struct gc_transport_device *info;
 	struct tl_device *dev;
 	GC_ERROR rc;
 
@@ -498,9 +541,9 @@ GC_API IFGetDeviceInfo(IF_HANDLE handle, const char *id, DEVICE_INFO_CMD cmd,
 		return tl_result(GC_ERR_INVALID_PARAMETER);
 	osal_mutex_lock(iface->parent->lock);
 	info = find_device(iface, id);
-	for (dev = iface->children; dev && strcmp(dev->info.address, id); dev = dev->next)
+	for (dev = iface->children; dev && strcmp(dev->info.id, id); dev = dev->next)
 		;
-	rc = info ? device_info(info, dev, cmd, type, data, size) : tl_result(GC_ERR_INVALID_ID);
+	rc = info ? device_info(iface->link.transport, info, dev, cmd, type, data, size) : tl_result(GC_ERR_INVALID_ID);
 	osal_mutex_unlock(iface->parent->lock);
 	return rc;
 }
@@ -509,8 +552,8 @@ GC_API IFOpenDevice(IF_HANDLE handle, const char *id, DEVICE_ACCESS_FLAGS mode,
 		      DEV_HANDLE *result)
 {
 	struct tl_interface *iface = handle;
-	struct gc_gige_options options = { 0 };
-	const struct gc_gige_device_info *info;
+	enum gc_transport_access access = GC_TRANSPORT_CONTROL;
+	const struct gc_transport_device *info;
 	struct tl_device *dev;
 	int rc;
 
@@ -530,15 +573,16 @@ GC_API IFOpenDevice(IF_HANDLE handle, const char *id, DEVICE_ACCESS_FLAGS mode,
 		osal_mutex_unlock(iface->parent->lock);
 		return tl_result(GC_ERR_OUT_OF_MEMORY);
 	}
-	options.address = info->address;
-	options.interface = iface->address;
-	options.port = info->port;
-	options.monitor = mode == DEVICE_ACCESS_READONLY;
-	options.exclusive = mode == DEVICE_ACCESS_EXCLUSIVE;
-	options.enable_gendc = GC_GIGE_GENDC_IF_AVAILABLE;
-	rc = gc_gige_open(&options, &dev->device);
+	if (mode == DEVICE_ACCESS_READONLY)
+		access = GC_TRANSPORT_READONLY;
+	if (mode == DEVICE_ACCESS_EXCLUSIVE)
+		access = GC_TRANSPORT_EXCLUSIVE;
+	rc = tl_device_event_init(dev);
+	if (!rc)
+		rc = iface->link.transport->open(iface->link.id, info->id, access, &dev->device);
 	if (rc) {
 		osal_mutex_unlock(iface->parent->lock);
+		tl_device_event_destroy(dev);
 		free(dev);
 		return tl_status(rc);
 	}
@@ -562,7 +606,7 @@ GC_API DevGetInfo(DEV_HANDLE handle, DEVICE_INFO_CMD cmd, INFO_DATATYPE *type,
 
 	if (!tl_is(dev, TL_DEVICE))
 		return tl_result(GC_ERR_INVALID_HANDLE);
-	return device_info(&dev->info, dev, cmd, type, data, size);
+	return device_info(tl_device_transport(dev), &dev->info, dev, cmd, type, data, size);
 }
 
 GC_API DevGetPort(DEV_HANDLE handle, PORT_HANDLE *result)
@@ -598,9 +642,7 @@ GC_API DevGetNumDataStreams(DEV_HANDLE handle, uint32_t *count)
 		return tl_result(GC_ERR_INVALID_HANDLE);
 	if (!count)
 		return tl_result(GC_ERR_INVALID_PARAMETER);
-	rc = gc_device_read_register(dev->device, GEV_STREAM_CHANNELS, count);
-	if (!rc && *count > 1)
-		*count = 1;
+	rc = tl_device_transport(dev)->stream_count(dev->device, count);
 	return tl_status(rc);
 }
 
@@ -631,6 +673,7 @@ GC_API DevClose(DEV_HANDLE handle)
 		if (rc)
 			return rc;
 	}
+	tl_device_event_destroy(dev);
 	osal_mutex_lock(iface->parent->lock);
 	for (link = &iface->children; *link != dev; link = &(*link)->next)
 		;

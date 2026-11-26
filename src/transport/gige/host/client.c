@@ -507,6 +507,11 @@ static const struct gc_device_ops device_ops = {
 	.stream_open = gige_stream_open,
 };
 
+struct gige_device *gige_get_device(struct gc_device *device)
+{
+	return device && device->ops == &device_ops ? device->context : NULL;
+}
+
 int gc_gige_open(const struct gc_gige_options *options,
 		 struct gc_device **device)
 {
@@ -550,6 +555,8 @@ int gc_gige_open(const struct gc_gige_options *options,
 						  GEV_DEFAULT_PACKET;
 	dev->monitor = options->monitor;
 	dev->enable_gendc = options->enable_gendc;
+	dev->enable_multipart = options->enable_multipart;
+	dev->enable_legacy_chunks = options->enable_legacy_chunks;
 	dev->device.ops = &device_ops;
 	dev->device.context = dev;
 	rc = osal_udp_open(dev->local, 0, 0, &dev->control);

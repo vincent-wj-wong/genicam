@@ -90,6 +90,7 @@ gc_add_component(common
 		src/common/pfnc.c
 		src/common/status.c
 		src/gendc/container.c
+		src/transport/gige/wire/chunk.c
 		src/transport/gige/wire/protocol.c
 		"${gc_osal_source}"
 	DEPENDENCIES ${gc_platform_libraries}
@@ -106,13 +107,18 @@ if(GC_BUILD_HOST)
 		SOURCES
 			src/host/device.c
 			src/host/queue.c
+		src/host/transport.c
 			src/host/genapi/feature.c
 			src/host/genapi/formula.c
 			src/host/genapi/xml.c
 			src/host/genapi/zip.c
 			src/transport/gige/host/client.c
+		src/transport/gige/host/chunk.c
+		src/transport/gige/host/event.c
 		src/transport/gige/host/gendc.c
+		src/transport/gige/host/multipart.c
 			src/transport/gige/host/stream.c
+		src/transport/gige/host/transport.c
 		PUBLIC genicam_common
 		DEPENDENCIES ${gc_host_libraries}
 	)
@@ -138,20 +144,32 @@ if(GC_BUILD_GENTL)
 	set(gc_gentl_xml "${CMAKE_CURRENT_SOURCE_DIR}/src/host/gentl/port.xml")
 	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gc_gentl_xml}")
 	file(READ "${gc_gentl_xml}" gc_gentl_xml_bytes HEX)
+	file(SHA1 "${gc_gentl_xml}" gc_gentl_xml_sha1)
 	string(REGEX REPLACE "(..)" "0x\\1, " gc_gentl_xml_bytes "${gc_gentl_xml_bytes}")
+	string(REGEX REPLACE "(..)" "0x\\1, " gc_gentl_xml_sha1 "${gc_gentl_xml_sha1}")
 	file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gentl-port.inc" "${gc_gentl_xml_bytes}\n")
+	file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gentl-port-sha1.inc" "${gc_gentl_xml_sha1}\n")
 	set_target_properties(genicam_common_objects genicam_host_objects
 		PROPERTIES POSITION_INDEPENDENT_CODE ON)
-	add_library(genicam-gentl SHARED
+	add_library(genicam-gentl-objects OBJECT
+		src/host/gentl/buffer.c
+		src/host/gentl/composite.c
+		src/host/gentl/event.c
+		src/host/gentl/flow.c
+		src/host/gentl/payload.c
 		src/host/gentl/producer.c
 		src/host/gentl/port.c
 		src/host/gentl/stream.c)
+	set_target_properties(genicam-gentl-objects PROPERTIES
+		POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+	target_compile_definitions(genicam-gentl-objects PRIVATE GCTLIDLL)
+	target_include_directories(genicam-gentl-objects PRIVATE
+		include src "${CMAKE_CURRENT_BINARY_DIR}")
+	target_include_directories(genicam-gentl-objects SYSTEM PRIVATE "${GC_GENTL_INCLUDE_DIR}")
+	gc_warnings(genicam-gentl-objects)
+	add_library(genicam-gentl SHARED $<TARGET_OBJECTS:genicam-gentl-objects>)
 	set_target_properties(genicam-gentl PROPERTIES
-		PREFIX "" SUFFIX ".cti" C_VISIBILITY_PRESET hidden)
-	target_compile_definitions(genicam-gentl PRIVATE GCTLIDLL)
-	target_include_directories(genicam-gentl PRIVATE
-		src "${CMAKE_CURRENT_BINARY_DIR}")
-	target_include_directories(genicam-gentl SYSTEM PRIVATE "${GC_GENTL_INCLUDE_DIR}")
+		PREFIX "" SUFFIX ".cti")
 	target_link_libraries(genicam-gentl PRIVATE genicam::host)
 	if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 		target_link_options(genicam-gentl PRIVATE "-Wl,--exclude-libs,ALL")

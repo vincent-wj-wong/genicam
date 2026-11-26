@@ -1,8 +1,10 @@
 /* GigE Vision 1.2 GVCP and 3.0.00 section 25.4 GenDC GVSP. */
 #include <genicam/gendc.h>
 #include <genicam/gige/camera.h>
+#include <genicam/gige/event.h>
 
 #include "osal/osal.h"
+#include "transport/gige/wire/event.h"
 #include "transport/gige/wire/gendc.h"
 
 #include <stdio.h>
@@ -25,8 +27,10 @@ struct packet_layout {
 struct gc_gige_server {
 	osal_socket control;
 	osal_socket stream;
+	osal_socket message;
 	struct osal_endpoint owner;
 	struct osal_endpoint destination;
+	struct osal_endpoint message_destination;
 	uint64_t owner_deadline;
 	const uint8_t *xml;
 	size_t xml_size;
@@ -39,6 +43,7 @@ struct gc_gige_server {
 	struct gc_frame last_frame;
 	struct packet_layout last_layout;
 	uint64_t block;
+	uint16_t message_id;
 	size_t gendc_max_size;
 	uint8_t stream_registers[16];
 	uint8_t flow_table[FLOW_TABLE_SIZE];
@@ -62,11 +67,14 @@ static void release_owner(struct gc_gige_server *server)
 {
 	server->owner.port = 0;
 	server->destination = (struct osal_endpoint){ 0 };
+	server->message_destination = (struct osal_endpoint){ 0 };
 	server->last_frame.size = 0;
 	set_reg(server, GEV_CONTROL, 0);
 	set_reg(server, GEV_STREAM_PORT, 0);
 	set_reg(server, GEV_STREAM_IP, 0);
 	set_reg(server, GEV_STREAM_CONFIG, 0);
+	set_reg(server, GEV_MESSAGE_PORT, 0);
+	set_reg(server, GEV_MESSAGE_IP, 0);
 }
 
 static void expire_owner(struct gc_gige_server *server)
@@ -166,6 +174,25 @@ static int write_register(struct gc_gige_server *server,
 	if (!is_owner(server, peer))
 		return GC_ACCESS;
 	switch (address) {
+	case GEV_MESSAGE_PORT:
+	case GEV_MESSAGE_IP:
+	case GEV_MESSAGE_TIMEOUT:
+	case GEV_MESSAGE_RETRY:
+		if (server->message == OSAL_INVALID_SOCKET)
+			return GC_UNSUPPORTED;
+		if (address == GEV_MESSAGE_PORT) {
+			if (value > UINT16_MAX)
+				return GC_INVALID;
+			server->message_destination.port = (uint16_t)value;
+		} else if (address == GEV_MESSAGE_IP) {
+			if (value && value != peer.address)
+				return GC_UNSUPPORTED;
+			server->message_destination.address = value;
+		} else if ((address == GEV_MESSAGE_TIMEOUT && value > 60000) ||
+			   (address == GEV_MESSAGE_RETRY && value > 64)) {
+			return GC_INVALID;
+		}
+		break;
 	case GEV_HEARTBEAT:
 		if (value < 100 || value > 60000)
 			return GC_INVALID;
@@ -597,11 +624,92 @@ static int valid_prefetch(const struct gc_gige_server_config *config)
 	       (uint64_t)address + size <= SERVER_XML_ADDRESS;
 }
 
+static int event_ack(struct gc_gige_server *server, uint16_t command, uint64_t deadline)
+{
+	uint8_t ack[GVCP_HEADER];
+	struct gvcp_packet packet;
+	struct osal_endpoint source;
+	size_t size;
+	int rc;
+
+	while (osal_remaining_ms(deadline)) {
+		rc = osal_udp_receive(server->message, &source, ack, sizeof(ack), &size,
+				      osal_remaining_ms(deadline));
+		if (rc && rc != GC_BUFFER_SMALL)
+			return rc;
+		if (!rc && source.address == server->message_destination.address &&
+		    source.port == server->message_destination.port &&
+		    !gvcp_decode(ack, size, &packet) && !packet.size &&
+		    packet.command == command + 1 && packet.id == server->message_id)
+			return packet.status ? GC_PROTOCOL : GC_OK;
+	}
+	return GC_TIMEOUT;
+}
+
+int gc_gige_server_send_event(struct gc_gige_server *server, uint16_t id,
+			      uint16_t stream_index, uint64_t block_id, uint64_t timestamp,
+			      const void *data, size_t size)
+{
+	uint8_t packet[GVCP_HEADER + GC_GIGE_EVENT_RECORD_MAX] = { 0 };
+	uint8_t *record = packet + GVCP_HEADER;
+	uint16_t flags = GVCP_REQUEST << 8;
+	uint16_t command = size ? GVCP_EVENT_DATA : GVCP_EVENT;
+	int extended;
+	size_t header;
+	unsigned int timeout;
+	unsigned int retries;
+	unsigned int i;
+	int rc;
+
+	if (!server || (!data && size))
+		return GC_INVALID;
+	if (server->message == OSAL_INVALID_SOCKET)
+		return GC_UNSUPPORTED;
+	expire_owner(server);
+	if (!server->owner.port || !server->message_destination.address ||
+	    !server->message_destination.port)
+		return GC_STOPPED;
+	extended = get_reg(server, GEV_VERSION) >= (2U << 16);
+	header = extended ? GEV_EVENT_EXT_HEADER : GEV_EVENT_HEADER;
+	if (size > GC_GIGE_EVENT_RECORD_MAX - header || (!extended && block_id > UINT16_MAX))
+		return GC_INVALID;
+	timeout = get_reg(server, GEV_MESSAGE_TIMEOUT);
+	retries = get_reg(server, GEV_MESSAGE_RETRY);
+	if (timeout)
+		flags |= GVCP_ACK_REQUIRED;
+	if (++server->message_id == 0)
+		server->message_id++;
+	if (extended) {
+		flags |= GVCP_EXTENDED_IDS;
+		gc_put_be16(record, (uint16_t)(header + size));
+		gc_put_be64(record + 8, block_id);
+	} else {
+		gc_put_be16(record + 6, (uint16_t)block_id);
+	}
+	gvcp_header(packet, flags, command, (uint16_t)(header + size), server->message_id);
+	gc_put_be16(record + 2, id);
+	gc_put_be16(record + 4, stream_index);
+	gc_put_be64(record + header - 8, timestamp);
+	if (size)
+		memcpy(record + header, data, size);
+	for (i = 0; i <= retries; i++) {
+		rc = osal_udp_send(server->message, server->message_destination,
+				   packet, GVCP_HEADER + header + size);
+		if (rc || !timeout)
+			return rc;
+		rc = event_ack(server, command, osal_deadline(timeout));
+		if (rc != GC_TIMEOUT)
+			return rc;
+	}
+	return GC_TIMEOUT;
+}
+
 int gc_gige_server_open(const struct gc_gige_server_config *config,
 			struct gc_gige_server **result)
 {
 	struct osal_endpoint listen;
 	struct osal_endpoint source = { 0 };
+	struct osal_endpoint message;
 	struct gc_gige_server *server;
 	uint32_t netmask;
 	int rc;
@@ -626,6 +734,7 @@ int gc_gige_server_open(const struct gc_gige_server_config *config,
 		return GC_NOMEM;
 	server->control = OSAL_INVALID_SOCKET;
 	server->stream = OSAL_INVALID_SOCKET;
+	server->message = OSAL_INVALID_SOCKET;
 	server->xml = config->xml;
 	server->xml_size = config->xml_size;
 	server->read = config->read;
@@ -641,6 +750,12 @@ int gc_gige_server_open(const struct gc_gige_server_config *config,
 	rc = osal_udp_open(source, 0, 0, &server->stream);
 	if (!rc)
 		rc = osal_udp_open(listen, 0, 0, &server->control);
+	if (!rc && config->enable_events) {
+		message = source;
+		rc = osal_udp_open(message, 0, 0, &server->message);
+		if (!rc)
+			rc = osal_udp_local(server->message, &message);
+	}
 	if (!rc)
 		rc = osal_udp_local(server->stream, &source);
 	if (rc) {
@@ -660,7 +775,14 @@ int gc_gige_server_open(const struct gc_gige_server_config *config,
 	set_reg(server, GEV_NET_INTERFACES, 1);
 	set_reg(server, GEV_STREAM_CHANNELS, 1);
 	set_reg(server, GEV_CAPABILITY, GEV_CAP_WRITE_MEM |
-		(config->resend_capacity ? GEV_CAP_RESEND : 0));
+		(config->resend_capacity ? GEV_CAP_RESEND : 0) |
+		(config->enable_events ? GEV_CAP_EVENT | GEV_CAP_EVENT_DATA : 0));
+	if (config->enable_events) {
+		set_reg(server, GEV_MESSAGE_CHANNELS, 1);
+		set_reg(server, GEV_MESSAGE_SOURCE, message.port);
+		set_reg(server, GEV_MESSAGE_TIMEOUT, 50);
+		set_reg(server, GEV_MESSAGE_RETRY, 2);
+	}
 	set_reg(server, GEV_HEARTBEAT, GEV_DEFAULT_HEARTBEAT);
 	set_reg(server, GEV_TICK_HI, (uint32_t)(config->timestamp_hz >> 32));
 	set_reg(server, GEV_TICK_LO, (uint32_t)config->timestamp_hz);
@@ -707,5 +829,6 @@ void gc_gige_server_close(struct gc_gige_server *server)
 		return;
 	osal_udp_close(server->control);
 	osal_udp_close(server->stream);
+	osal_udp_close(server->message);
 	free(server);
 }
