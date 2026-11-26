@@ -101,6 +101,7 @@ if(GC_BUILD_HOST)
 			src/host/genapi/xml.c
 			src/host/genapi/zip.c
 			src/transport/gige/host/client.c
+		src/transport/gige/host/gendc.c
 			src/transport/gige/host/stream.c
 		PUBLIC genicam_common
 		DEPENDENCIES ${gc_host_libraries}

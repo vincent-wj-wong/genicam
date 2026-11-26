@@ -1,3 +1,4 @@
+#include <genicam/gendc.h>
 #include <genicam/gige/host.h>
 #include <genicam/pfnc.h>
 #include <genicam/sfnc.h>
@@ -55,6 +56,49 @@ static int save_pgm(const char *path, const struct gc_frame *frame)
 	return rc;
 }
 
+static int frame_image(const struct gc_frame *frame, struct gc_frame *image)
+{
+	struct gc_gendc_view view;
+	struct gc_gendc_component component;
+	struct gc_gendc_part part;
+	size_t stride;
+	uint32_t i;
+	uint16_t j;
+	int rc;
+
+	*image = *frame;
+	if (frame->payload_type == GC_PAYLOAD_IMAGE)
+		return GC_OK;
+	rc = gc_gendc_open(frame->data, frame->size, &view);
+	if (rc)
+		return rc;
+	printf("GenDC %" PRIu64 "  %" PRIu32 " components  %zu bytes\n",
+	       view.id, view.component_count, view.size);
+	for (i = 0; i < view.component_count; i++) {
+		rc = gc_gendc_get_component(&view, i, &component);
+		if (rc)
+			return rc;
+		if (component.invalid)
+			continue;
+		for (j = 0; j < component.part_count; j++) {
+			rc = gc_gendc_get_part(&view, i, j, &part);
+			if (rc)
+				return rc;
+			if (part.type != GC_GENDC_IMAGE ||
+			    gc_pfnc_row_size(part.format, part.width, &stride))
+				continue;
+			image->data = (void *)part.data;
+			image->size = part.size;
+			image->width = part.width;
+			image->height = part.height;
+			image->pixel_format = part.format;
+			image->stride = stride + part.x_padding;
+			return GC_OK;
+		}
+	}
+	return GC_NOT_FOUND;
+}
+
 static int capture(struct gc_gige_options *options, unsigned int frames,
 		    const char *path)
 {
@@ -64,6 +108,7 @@ static int capture(struct gc_gige_options *options, unsigned int frames,
 	struct gc_stream *stream = NULL;
 	struct gc_stream_queue *queue = NULL;
 	struct gc_frame frame = { 0 };
+	struct gc_frame image = { 0 };
 	struct gc_stream_stats stats;
 	const char *exposure_name = GC_SFNC_EXPOSURE_TIME;
 	const char *format;
@@ -130,11 +175,14 @@ static int capture(struct gc_gige_options *options, unsigned int frames,
 		rc = gc_stream_queue_receive(queue, &frame, 2000);
 		if (rc)
 			goto out;
-		format = gc_pfnc_name(frame.pixel_format);
+		rc = frame_image(&frame, &image);
+		if (rc)
+			goto out;
+		format = gc_pfnc_name(image.pixel_format);
 		printf("Frame %" PRIu64 "  %" PRIu32 "x%" PRIu32
 		       "  %s  %zu bytes  ticks=%" PRIu64 "  rate=%" PRIu64 " Hz\n",
-		       frame.block_id, frame.width, frame.height,
-		       format ? format : "unknown", frame.size,
+		       frame.block_id, image.width, image.height,
+		       format ? format : "unknown", image.size,
 		       frame.timestamp, frame.timestamp_hz);
 		if (i + 1 < frames) {
 			rc = gc_stream_queue_push(queue, frame.data, frame.capacity);
@@ -143,7 +191,7 @@ static int capture(struct gc_gige_options *options, unsigned int frames,
 		}
 	}
 	if (path) {
-		rc = save_pgm(path, &frame);
+		rc = save_pgm(path, &image);
 		if (rc)
 			goto out;
 	}
@@ -268,6 +316,7 @@ int main(int argc, char **argv)
 	const char *feature;
 	size_t count;
 	int required;
+	int first = 1;
 	int rc;
 
 	if (argc > 1 && !strcmp(argv[1], "--discover")) {
@@ -292,28 +341,33 @@ int main(int argc, char **argv)
 		}
 		rc = inspect(&options, feature);
 	} else {
-		if (argc > 5)
+		if (argc > first && !strcmp(argv[first], "--gendc")) {
+			options.enable_gendc = 1;
+			first++;
+		}
+		if (argc > first + 4)
 			goto usage;
-		options.address = argc > 1 ? argv[1] : "127.0.0.1";
-		if (argc > 2) {
-			port = parse_number(argv[2], UINT16_MAX);
+		options.address = argc > first ? argv[first] : "127.0.0.1";
+		if (argc > first + 1) {
+			port = parse_number(argv[first + 1], UINT16_MAX);
 			if (!port)
 				goto usage;
 			options.port = (uint16_t)port;
 		}
-		if (argc > 3) {
-			frames = parse_number(argv[3], 1000000);
+		if (argc > first + 2) {
+			frames = parse_number(argv[first + 2], 1000000);
 			if (!frames)
 				goto usage;
 		}
-		rc = capture(&options, (unsigned int)frames, argc == 5 ? argv[4] : NULL);
+		rc = capture(&options, (unsigned int)frames,
+			     argc == first + 4 ? argv[first + 3] : NULL);
 	}
 	if (rc)
 		fprintf(stderr, "Controller: %s\n", gc_status_string(rc));
 	return rc ? EXIT_FAILURE : EXIT_SUCCESS;
 
 usage:
-	fprintf(stderr, "Usage: %s [address [port [frame-count [image.pgm]]]]\n",
+	fprintf(stderr, "Usage: %s [--gendc] [address [port [frame-count [image.pgm]]]]\n",
 		argv[0]);
 	fprintf(stderr, "       %s --discover [interface]\n", argv[0]);
 	fprintf(stderr, "       %s --list address [port]\n", argv[0]);

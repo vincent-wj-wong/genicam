@@ -1,8 +1,9 @@
-/* GigE Vision 1.2 GVCP device and GVSP single-channel transmitter. */
+/* GigE Vision 1.2 GVCP and 3.0.00 section 25.4 GenDC GVSP. */
+#include <genicam/gendc.h>
 #include <genicam/gige/camera.h>
 
 #include "osal/osal.h"
-#include "transport/gige/wire/protocol.h"
+#include "transport/gige/wire/gendc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,16 @@
 
 #define SERVER_BOOTSTRAP	0x1000
 #define SERVER_XML_ADDRESS	0x10000000U
+#define SERVER_STREAM_EXTENDED	0x20000000U
+#define SERVER_FLOW_TABLE	(SERVER_STREAM_EXTENDED + 0x80U)
+#define FLOW_TABLE_SIZE		24
+
+struct packet_layout {
+	size_t descriptor_size;
+	size_t data_size;
+	uint32_t descriptor_packets;
+	uint32_t trailer;
+};
 
 struct gc_gige_server {
 	osal_socket control;
@@ -26,11 +37,15 @@ struct gc_gige_server {
 	uint8_t registers[SERVER_BOOTSTRAP];
 	uint8_t packet[GEV_MAX_PACKET];
 	struct gc_frame last_frame;
-	uint16_t block;
+	struct packet_layout last_layout;
+	uint64_t block;
+	size_t gendc_max_size;
+	uint8_t stream_registers[16];
+	uint8_t flow_table[FLOW_TABLE_SIZE];
 };
 
 static int resend_packets(struct gc_gige_server *server, const uint8_t *data,
-			  size_t size);
+			  size_t size, int extended);
 
 static void set_reg(struct gc_gige_server *server, unsigned int address,
 		    uint32_t value)
@@ -46,11 +61,12 @@ static uint32_t get_reg(const struct gc_gige_server *server, unsigned int addres
 static void release_owner(struct gc_gige_server *server)
 {
 	server->owner.port = 0;
-	server->destination.port = 0;
+	server->destination = (struct osal_endpoint){ 0 };
 	server->last_frame.size = 0;
 	set_reg(server, GEV_CONTROL, 0);
 	set_reg(server, GEV_STREAM_PORT, 0);
 	set_reg(server, GEV_STREAM_IP, 0);
+	set_reg(server, GEV_STREAM_CONFIG, 0);
 }
 
 static void expire_owner(struct gc_gige_server *server)
@@ -76,6 +92,22 @@ static int read_memory(struct gc_gige_server *server, uint32_t address,
 		if (size > sizeof(server->registers) - address)
 			return GC_NOT_FOUND;
 		memcpy(data, server->registers + address, size);
+		return GC_OK;
+	}
+	if (server->gendc_max_size && address >= SERVER_STREAM_EXTENDED &&
+	    address < SERVER_FLOW_TABLE + FLOW_TABLE_SIZE) {
+		if (address >= SERVER_FLOW_TABLE) {
+			offset = address - SERVER_FLOW_TABLE;
+			if (size > sizeof(server->flow_table) - offset)
+				return GC_NOT_FOUND;
+			memcpy(data, server->flow_table + offset, size);
+		} else {
+			offset = address - SERVER_STREAM_EXTENDED;
+			if (offset >= sizeof(server->stream_registers) ||
+			    size > sizeof(server->stream_registers) - offset)
+				return GC_NOT_FOUND;
+			memcpy(data, server->stream_registers + offset, size);
+		}
 		return GC_OK;
 	}
 	if (address >= SERVER_XML_ADDRESS) {
@@ -113,6 +145,16 @@ static int write_control(struct gc_gige_server *server,
 	return GC_OK;
 }
 
+static void set_max_packets(struct gc_gige_server *server, uint32_t packet_size)
+{
+	size_t data = packet_size - GEV_UDP_OVERHEAD - GVSP_EXT_HEADER -
+		      GVSP_GENDC_DATA_SIZE;
+
+	/* The descriptor can use one additional packet at the data boundary. */
+	set_reg(server, GEV_STREAM_MAX_PACKETS,
+		(uint32_t)((server->gendc_max_size - 1) / data + 4));
+}
+
 static int write_register(struct gc_gige_server *server,
 			  struct osal_endpoint peer, uint32_t address,
 			  uint32_t value)
@@ -132,6 +174,8 @@ static int write_register(struct gc_gige_server *server,
 	case GEV_STREAM_PORT:
 		if (value > UINT16_MAX)
 			return GC_INVALID;
+		if (value != server->destination.port)
+			server->last_frame.size = 0;
 		server->destination.port = (uint16_t)value;
 		break;
 	case GEV_STREAM_IP:
@@ -145,7 +189,18 @@ static int write_register(struct gc_gige_server *server,
 			return GC_INVALID;
 		if (value & 0x80000000)
 			return GC_UNSUPPORTED;
+		if (server->gendc_max_size && value != get_reg(server, GEV_PACKET_SIZE)) {
+			if (server->destination.port)
+				return GC_BUSY;
+			set_max_packets(server, value & 0xffff);
+		}
 		server->last_frame.size = 0;
+		break;
+	case GEV_STREAM_CONFIG:
+		if (!server->gendc_max_size || (value & ~GEV_GENDC_MODE))
+			return GC_UNSUPPORTED;
+		if (server->destination.port && value != get_reg(server, address))
+			return GC_BUSY;
 		break;
 	default:
 		if (address < SERVER_BOOTSTRAP || address >= SERVER_XML_ADDRESS)
@@ -173,7 +228,7 @@ static int write_memory(struct gc_gige_server *server, struct osal_endpoint peer
 }
 
 static int process_request(struct gc_gige_server *server,
-			   struct osal_endpoint peer, uint16_t command,
+			   struct osal_endpoint peer, uint16_t command, uint16_t flags,
 			   const uint8_t *data, size_t size, uint8_t *output,
 			   uint16_t *length)
 {
@@ -189,8 +244,9 @@ static int process_request(struct gc_gige_server *server,
 		return GC_OK;
 	}
 	if (command == GVCP_RESEND)
-		return is_owner(server, peer) ? resend_packets(server, data, size) :
-					       GC_ACCESS;
+		return is_owner(server, peer) ?
+			resend_packets(server, data, size, !!(flags & GVCP_EXTENDED_IDS)) :
+			GC_ACCESS;
 	if (size < 4)
 		return GC_INVALID;
 	address = gc_be32(data);
@@ -285,9 +341,10 @@ int gc_gige_server_poll(struct gc_gige_server *server, unsigned int timeout_ms)
 	    ((peer.address ^ get_reg(server, GEV_IP)) & get_reg(server, GEV_NETMASK)))
 		return GC_OK;
 
-	rc = process_request(server, peer, packet.command, packet.body, packet.size,
-			     response + GVCP_HEADER, &length);
-	if (!(packet.status & GVCP_ACK_REQUIRED) && packet.command != GVCP_DISCOVERY)
+	rc = process_request(server, peer, packet.command, packet.status,
+			     packet.body, packet.size, response + GVCP_HEADER, &length);
+	if (packet.command == GVCP_RESEND ||
+	    (!(packet.status & GVCP_ACK_REQUIRED) && packet.command != GVCP_DISCOVERY))
 		return GC_OK;
 	if (rc)
 		length = 0;
@@ -310,19 +367,19 @@ static size_t packet_data_size(struct gc_gige_server *server)
 }
 
 static int send_image_packet(struct gc_gige_server *server,
-			     const struct gc_frame *image, uint32_t id, int resent)
+			     const struct gc_frame *image,
+			     const struct packet_layout *layout, uint32_t id, int resent)
 {
 	uint8_t *payload = server->packet + GVSP_HEADER;
-	size_t block_size = packet_data_size(server);
+	size_t block_size = layout->data_size;
 	size_t offset;
 	size_t size;
-	uint32_t end = (uint32_t)((image->size - 1) / block_size + 2);
 
 	if (id == 0) {
 		gvsp_write_image_leader(payload, image);
 		return send_packet(server, GVSP_LEADER, id, GVSP_IMAGE_LEADER, resent);
 	}
-	if (id == end) {
+	if (id == layout->trailer) {
 		gvsp_write_image_trailer(payload, image->height);
 		return send_packet(server, GVSP_TRAILER, id, GVSP_IMAGE_TRAILER, resent);
 	}
@@ -334,8 +391,62 @@ static int send_image_packet(struct gc_gige_server *server,
 	return send_packet(server, GVSP_DATA, id, size, resent);
 }
 
+static int send_gendc_packet(struct gc_gige_server *server,
+			     const struct gc_frame *frame,
+			     const struct packet_layout *layout, uint32_t id, int resent)
+{
+	uint8_t *payload = server->packet + GVSP_EXT_HEADER;
+	unsigned int kind;
+	size_t offset;
+	size_t size;
+	uint8_t flags = 0;
+
+	if (!id) {
+		kind = GVSP_LEADER;
+		size = GVSP_GENDC_LEADER_SIZE;
+		memset(payload, 0, size);
+		gc_put_be16(payload + 2, GC_PAYLOAD_GENDC);
+		gc_put_be64(payload + 4, frame->timestamp);
+		gc_put_be64(payload + 12, frame->size);
+		gc_put_be32(payload + 24, (uint32_t)layout->descriptor_size);
+	} else if (id == layout->trailer) {
+		kind = GVSP_TRAILER;
+		size = GVSP_GENDC_TRAILER_SIZE;
+		gc_put_be32(payload, GC_PAYLOAD_GENDC);
+	} else {
+		kind = GVSP_GENDC_DATA;
+		if (id <= layout->descriptor_packets) {
+			offset = (id - 1) * layout->data_size;
+			size = layout->descriptor_size - offset;
+			flags = GVSP_GENDC_FINAL;
+			if (id == 1)
+				flags |= GVSP_GENDC_DESC_FIRST;
+			if (id == layout->descriptor_packets)
+				flags |= GVSP_GENDC_DESC_LAST;
+		} else {
+			offset = layout->descriptor_size +
+				 (id - layout->descriptor_packets - 1) * layout->data_size;
+			size = frame->size - offset;
+		}
+		if (size > layout->data_size)
+			size = layout->data_size;
+		gc_put_be32(payload, (uint32_t)size);
+		gc_put_be64(payload + 4, offset);
+		payload[12] = flags;
+		payload[13] = (id == 1 ? GVSP_GENDC_FLOW_FIRST : 0) |
+			      (id == layout->trailer - 1 ? GVSP_GENDC_FLOW_LAST : 0);
+		gc_put_be16(payload + 14, 0);
+		memcpy(payload + GVSP_GENDC_DATA_SIZE,
+		       (const uint8_t *)frame->data + offset, size);
+		size += GVSP_GENDC_DATA_SIZE;
+	}
+	gvsp_write_extended(server->packet, server->block, id, kind, resent);
+	return osal_udp_send(server->stream, server->destination, server->packet,
+			     GVSP_EXT_HEADER + size);
+}
+
 static int resend_packets(struct gc_gige_server *server, const uint8_t *data,
-			  size_t size)
+			  size_t size, int extended)
 {
 	const struct gc_frame *frame = &server->last_frame;
 	uint32_t first;
@@ -345,17 +456,68 @@ static int resend_packets(struct gc_gige_server *server, const uint8_t *data,
 
 	if (!frame->size || !server->destination.port)
 		return GC_NOT_FOUND;
-	if (size != 12 || gc_be16(data) || gc_be16(data + 2) != server->block)
+	if (extended != (frame->payload_type == GC_PAYLOAD_GENDC) ||
+	    size != (extended ? 20U : 12U) || gc_be16(data))
+		return GC_INVALID;
+	if (extended ? gc_be64(data + 12) != server->block :
+		       gc_be16(data + 2) != (uint16_t)server->block)
 		return GC_INVALID;
 	first = gc_be32(data + 4);
 	last = gc_be32(data + 8);
-	if (first > last || last > (frame->size - 1) / packet_data_size(server) + 2)
+	if (first > last || last > server->last_layout.trailer)
 		return GC_INVALID;
 	for (id = first; id <= last; id++) {
-		rc = send_image_packet(server, frame, id, 1);
+		rc = extended ? send_gendc_packet(server, frame, &server->last_layout, id, 1) :
+				send_image_packet(server, frame, &server->last_layout, id, 1);
 		if (rc)
 			return rc;
 	}
+	return GC_OK;
+}
+
+static int gendc_layout(struct gc_gige_server *server, const struct gc_frame *frame,
+			struct packet_layout *layout)
+{
+	struct gc_gendc_view view;
+	struct gc_gendc_component component;
+	struct gc_gendc_part part;
+	uint32_t i;
+	uint16_t j;
+	size_t data;
+	int rc;
+
+	if (!server->gendc_max_size || !(get_reg(server, GEV_STREAM_CONFIG) & GEV_GENDC_MODE))
+		return GC_UNSUPPORTED;
+	if (frame->size > server->gendc_max_size)
+		return GC_INVALID;
+	rc = gc_gendc_open(frame->data, frame->size, &view);
+	if (rc)
+		return rc;
+	if (frame->size != view.data_offset + view.data_size)
+		return GC_INVALID;
+	for (i = 0; i < view.component_count; i++) {
+		rc = gc_gendc_get_component(&view, i, &component);
+		if (rc)
+			return rc;
+		if (component.invalid)
+			continue;
+		for (j = 0; j < component.part_count; j++) {
+			rc = gc_gendc_get_part(&view, i, j, &part);
+			if (rc)
+				return rc;
+			if (part.flow_id)
+				return GC_UNSUPPORTED;
+		}
+	}
+	layout->descriptor_size = view.descriptor_size;
+	layout->data_size = packet_data_size(server) + GVSP_HEADER -
+			    GVSP_EXT_HEADER - GVSP_GENDC_DATA_SIZE;
+	layout->descriptor_packets = (uint32_t)((view.descriptor_size - 1) /
+						 layout->data_size + 1);
+	data = frame->size - view.descriptor_size;
+	layout->trailer = layout->descriptor_packets + 1;
+	if (data)
+		layout->trailer += (uint32_t)((data - 1) / layout->data_size + 1);
 	return GC_OK;
 }
 
@@ -363,13 +525,14 @@ int gc_gige_server_send(struct gc_gige_server *server, const struct gc_frame *fr
 {
 	struct gc_frame image;
 	struct gc_frame *last;
-	uint32_t end;
+	struct packet_layout layout = { 0 };
 	uint32_t id;
 	size_t total;
+	int gendc;
 	int rc;
 
-	if (!server || !frame || !frame->data ||
-	    frame->payload_type != GC_PAYLOAD_IMAGE)
+	if (!server || !frame || !frame->data || !frame->size ||
+	    frame->size > frame->capacity)
 		return GC_INVALID;
 	expire_owner(server);
 	if (!server->owner.port || !server->destination.address ||
@@ -377,13 +540,27 @@ int gc_gige_server_send(struct gc_gige_server *server, const struct gc_frame *fr
 		return GC_STOPPED;
 
 	image = *frame;
-	rc = gc_image_layout(&image, &total);
-	if (rc)
-		return rc;
-	if (total != image.size || image.capacity < total)
-		return GC_INVALID;
+	total = image.size;
+	gendc = image.payload_type == GC_PAYLOAD_GENDC;
+	if (gendc) {
+		rc = gendc_layout(server, frame, &layout);
+		if (rc)
+			return rc;
+	} else if (image.payload_type == GC_PAYLOAD_IMAGE) {
+		rc = gc_image_layout(&image, &total);
+		if (rc)
+			return rc;
+		if (total != image.size)
+			return GC_INVALID;
+		if (server->gendc_max_size && total > server->gendc_max_size)
+			return GC_INVALID;
+		layout.data_size = packet_data_size(server);
+		layout.trailer = (uint32_t)((total - 1) / layout.data_size + 2);
+	} else {
+		return GC_UNSUPPORTED;
+	}
 
-	if (++server->block == 0)
+	if (++server->block == 0 || (!gendc && !(uint16_t)server->block))
 		server->block++;
 	last = &server->last_frame;
 	last->size = 0;
@@ -395,10 +572,11 @@ int gc_gige_server_send(struct gc_gige_server *server, const struct gc_frame *fr
 		*last = image;
 		last->data = buffer;
 		last->capacity = capacity;
+		server->last_layout = layout;
 	}
-	end = (uint32_t)((total - 1) / packet_data_size(server) + 2);
-	for (id = 0; id <= end; id++) {
-		rc = send_image_packet(server, &image, id, 0);
+	for (id = 0; id <= layout.trailer; id++) {
+		rc = gendc ? send_gendc_packet(server, frame, &layout, id, 0) :
+			     send_image_packet(server, &image, &layout, id, 0);
 		if (rc)
 			return rc;
 	}
@@ -416,6 +594,7 @@ int gc_gige_server_open(const struct gc_gige_server_config *config,
 
 	if (!config || !result || !config->address || !config->xml ||
 	    !config->xml_size || config->xml_size > GC_MAX_XML_SIZE ||
+	    config->gendc_max_size > GC_GIGE_GENDC_MAX_SIZE ||
 	    (!config->resend_buffer && config->resend_capacity))
 		return GC_INVALID;
 	*result = NULL;
@@ -440,12 +619,15 @@ int gc_gige_server_open(const struct gc_gige_server_config *config,
 	server->broadcast_discovery = config->broadcast_discovery;
 	server->last_frame.data = config->resend_buffer;
 	server->last_frame.capacity = config->resend_capacity;
+	server->gendc_max_size = config->gendc_max_size;
 
 	listen.address = config->broadcast_discovery ? 0 : source.address;
 	listen.port = config->port ? config->port : GC_GIGE_CONTROL_PORT;
 	rc = osal_udp_open(source, 0, 0, &server->stream);
 	if (!rc)
 		rc = osal_udp_open(listen, 0, 0, &server->control);
+	if (!rc)
+		rc = osal_udp_local(server->stream, &source);
 	if (rc) {
 		gc_gige_server_close(server);
 		return rc;
@@ -468,6 +650,23 @@ int gc_gige_server_open(const struct gc_gige_server_config *config,
 	set_reg(server, GEV_TICK_HI, (uint32_t)(config->timestamp_hz >> 32));
 	set_reg(server, GEV_TICK_LO, (uint32_t)config->timestamp_hz);
 	set_reg(server, GEV_PACKET_SIZE, GEV_DEFAULT_PACKET);
+	set_reg(server, GEV_STREAM_SOURCE, source.port);
+	if (server->gendc_max_size) {
+		set_reg(server, GEV_VERSION, GC_GIGE_GENDC_VERSION_MAJOR << 16 |
+			GC_GIGE_GENDC_VERSION_MINOR);
+		set_reg(server, GEV_STREAM_CAPABILITY, GEV_GENDC_MODE | GEV_MAX_PACKETS_SUPPORT);
+		set_reg(server, GEV_STREAM_MAX_BLOCK_LO, (uint32_t)server->gendc_max_size);
+		set_reg(server, GEV_STREAM_EXTENDED, SERVER_STREAM_EXTENDED);
+		gc_put_be32(server->stream_registers + GEV_GENDC_FLOW_ADDRESS, SERVER_FLOW_TABLE);
+		gc_put_be32(server->stream_registers + GEV_GENDC_FLOW_SIZE, FLOW_TABLE_SIZE);
+		set_max_packets(server, GEV_DEFAULT_PACKET);
+		/* GenDC 1.2 section 3.2.1, one linear flow. */
+		gc_put_le16(server->flow_table, 0x7000);
+		gc_put_le32(server->flow_table + 4, FLOW_TABLE_SIZE);
+		server->flow_table[8] = 1;
+		gc_put_le32(server->flow_table + 12, 1);
+		gc_put_le64(server->flow_table + 16, server->gendc_max_size);
+	}
 	snprintf((char *)server->registers + GEV_MANUFACTURER, 32, "%s",
 		 config->manufacturer ? config->manufacturer : "");
 	snprintf((char *)server->registers + GEV_MODEL, 32, "%s",

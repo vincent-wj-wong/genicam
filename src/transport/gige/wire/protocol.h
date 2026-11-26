@@ -9,6 +9,7 @@
 #define GVCP_BUFFER		(GVCP_HEADER + 4 + GVCP_MEMORY_MAX)
 #define GVCP_REQUEST		0x42
 #define GVCP_ACK_REQUIRED	0x01
+#define GVCP_EXTENDED_IDS	0x10
 #define GVCP_DISCOVERY		0x0002
 #define GVCP_RESEND		0x0040
 #define GVCP_READ_REG		0x0080
@@ -44,6 +45,7 @@
 #define GEV_PACKET_SIZE		0x0d04
 #define GEV_PACKET_DELAY	0x0d08
 #define GEV_STREAM_IP		0x0d18
+#define GEV_STREAM_SOURCE	0x0d1c
 
 #define GEV_CONTROL_CONTROL	2
 #define GEV_CONTROL_EXCLUSIVE	1
@@ -86,6 +88,8 @@ int gvcp_decode(const uint8_t *buffer, size_t size, struct gvcp_packet *packet);
 int gvsp_decode(const uint8_t *buffer, size_t size, struct gvsp_packet *packet);
 void gvsp_write_header(uint8_t *buffer, uint16_t status, uint16_t block,
 		       uint32_t id, unsigned int kind);
+void gvsp_write_extended(uint8_t *buffer, uint64_t block, uint32_t id,
+			 unsigned int kind, int resent);
 int gvsp_read_image_leader(const struct gvsp_packet *packet, struct gc_frame *frame);
 void gvsp_write_image_leader(uint8_t *buffer, const struct gc_frame *frame);
 int gvsp_read_image_trailer(const uint8_t *data, size_t size, uint32_t height);

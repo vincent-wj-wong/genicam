@@ -33,6 +33,20 @@ Single-configuration builds put the executables directly in `build`.
 Multi-configuration builds place them in the selected configuration directory,
 such as `build/Release`. Use `Ctrl+C` to stop the camera.
 
+To exercise GenDC over GVSP, enable it in both demos.
+
+```sh
+./build/genicam-server --gendc 127.0.0.1 3956
+./build/genicam-control --gendc 127.0.0.1 3956 10 capture-gendc.pgm
+```
+
+Set `gc_gige_camera_options.gendc_max_size` to advertise the GenDC
+capability and the maximum channel payload. Set `gc_gige_options.enable_gendc`
+to enable the capability before starting reception. Submit a final GenDC
+container using `GC_PAYLOAD_GENDC` and a transmit buffer that stays valid
+until the completion callback. Allocate receive buffers for the device's
+maximum payload and use `gc_gendc_open()` on the received frames.
+
 ### Camera XML and parameter reads
 
 The server loads [demo/camera/camera.xml](demo/camera/camera.xml) at startup and serves it
@@ -120,7 +134,7 @@ before the service task checks the queue again.
 
 ## Implementation scope
 
-- GigE Vision 1.2 IPv4/UDP camera profile. GVCP implements discovery, register
+- GigE Vision 1.2 IPv4/UDP camera profile by default. GVCP implements discovery, register
   and memory I/O, a monitor session, control ownership, and heartbeat. The
   Host also handles bounded pending acknowledgements.
 - GVSP supports a single unicast image stream with normal or extended packet
@@ -135,10 +149,15 @@ before the service task checks the queue again.
   range used by the evaluator. The node map reads current device values on
   demand.
 - SFNC 2.8 feature names and a PFNC 2.5 subset for Mono, Bayer, RGB, and BGR.
-- GenDC 1.2 for final linear containers in memory. The parser exposes
-  components, parts, and raw metadata. The encoder builds a single-image
-  container. GenDC on the transport, the GenTL Producer, USB3 Vision,
-  Chunk/Multipart, device events, and RDMA remain future work.
+- GenDC 1.2 for final linear containers in memory and over GVSP/UDP,
+  using GigE Vision 3.0.00 sections 25.4 and 36.62–36.70 as reference.
+  The opt-in camera profile advertises version 2.2 and transmits a
+  single flow with a final descriptor and optional retransmissions.
+  The host assembles data by absolute offset, handles mixed packets, and
+  uses the final descriptor even if a preliminary one was transmitted.
+  The SDK limits UDP GenDC containers to 64 MiB.
+- The GenTL Producer, USB3 Vision, Chapter 37 GenDC features, Chunk/Multipart,
+  device events, and GVRSP/RDMA remain future work.
 
 The sources identify their protocol and version. Refer to the
 [EMVA GenICam documents](https://www.emva.org/standards-technology/genicam/genicam-downloads/)
@@ -159,4 +178,5 @@ The Host build also requires Expat and zlib.
 
 Tests cover local camera and host integration, compressed XML and feature
 access, control contention, pending acknowledgements, frame assembly and
-resend, buffer ownership and shutdown, and GenDC encoding and parsing.
+resend, buffer ownership and shutdown, and GenDC encoding, parsing,
+capability negotiation, out-of-order packets, and extended-ID resend.

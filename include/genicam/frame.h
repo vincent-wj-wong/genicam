@@ -10,6 +10,7 @@ extern "C" {
 
 enum gc_payload_type {
 	GC_PAYLOAD_IMAGE = 1,
+	GC_PAYLOAD_GENDC = 0x000b,
 };
 
 struct gc_frame {

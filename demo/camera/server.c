@@ -1,3 +1,4 @@
+#include <genicam/gendc.h>
 #include <genicam/gige/camera.h>
 #include <genicam/pfnc.h>
 
@@ -12,6 +13,8 @@
 
 #define MAX_WIDTH	640
 #define MAX_HEIGHT	480
+#define MAX_PIXELS	(MAX_WIDTH * MAX_HEIGHT)
+#define MAX_CONTAINER	(MAX_PIXELS + 1024)
 #define FRAME_TIME_US	50000
 #define REG_BASE	0x10000U
 #define REG_WIDTH	0
@@ -34,6 +37,7 @@ struct camera {
 	uint8_t registers[REG_ACQ_MODE + 4];
 	uint32_t frame_id;
 	int frame_pending;
+	size_t gendc_max_size;
 };
 
 static volatile sig_atomic_t stopping;
@@ -60,6 +64,10 @@ static void store32(uint8_t *data, uint32_t value)
 
 static void update_payload(struct camera *cam)
 {
+	if (cam->gendc_max_size) {
+		store32(cam->registers + REG_PAYLOAD, (uint32_t)cam->gendc_max_size);
+		return;
+	}
 	store32(cam->registers + REG_PAYLOAD,
 		load32(cam->registers + REG_WIDTH) *
 		load32(cam->registers + REG_HEIGHT));
@@ -145,20 +153,39 @@ static int submit_frame(struct gc_camera *camera, struct camera *cam,
 {
 	struct gc_frame frame = {
 		.data = pixels,
-		.capacity = MAX_WIDTH * MAX_HEIGHT,
+		.capacity = MAX_PIXELS,
 		.width = load32(cam->registers + REG_WIDTH),
 		.height = load32(cam->registers + REG_HEIGHT),
 		.pixel_format = GC_PFNC_MONO8,
 		.payload_type = GC_PAYLOAD_IMAGE,
 		.timestamp = timestamp,
 	};
+	struct gc_gendc_image_info info = {
+		.container_id = cam->frame_id,
+		.timestamp_ns = timestamp * 1000,
+	};
 	uint32_t x;
 	uint32_t y;
+	int rc;
 
 	frame.size = (size_t)frame.width * frame.height;
 	for (y = 0; y < frame.height; y++) {
 		for (x = 0; x < frame.width; x++)
 			pixels[(size_t)y * frame.width + x] = (uint8_t)(x + y + cam->frame_id);
+	}
+	if (cam->gendc_max_size) {
+		size_t size;
+
+		rc = gc_gendc_encode_image(pixels, cam->gendc_max_size, &frame, &info, &size);
+		if (rc)
+			return rc;
+		frame = (struct gc_frame) {
+			.data = pixels,
+			.capacity = cam->gendc_max_size,
+			.size = size,
+			.timestamp = timestamp,
+			.payload_type = GC_PAYLOAD_GENDC,
+		};
 	}
 	cam->frame_id++;
 	cam->frame_pending = 1;
@@ -186,6 +213,10 @@ static int parse_options(int argc, char **argv,
 	int i;
 
 	for (i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--gendc")) {
+			options->gendc_max_size = MAX_CONTAINER;
+			continue;
+		}
 		if (!strcmp(argv[i], "--xml")) {
 			if (*xml_file || i + 1 == argc)
 				return GC_INVALID;
@@ -306,12 +337,13 @@ int main(int argc, char **argv)
 	char netmask[GC_GIGE_IPV4_SIZE];
 	void *xml;
 	uint8_t *pixels;
+	size_t capacity;
 	uint64_t next = 0;
 	uint64_t now;
 	int rc;
 
 	if (parse_options(argc, argv, &options, &xml_file)) {
-		fprintf(stderr, "Usage: %s [address [port]] [--xml file]\n", argv[0]);
+		fprintf(stderr, "Usage: %s [address [port]] [--xml file] [--gendc]\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	rc = interface_netmask(options.address, netmask);
@@ -336,18 +368,20 @@ int main(int argc, char **argv)
 		return EXIT_FAILURE;
 	}
 	config.xml = xml;
+	cam.gendc_max_size = options.gendc_max_size;
 	store32(cam.registers + REG_WIDTH, MAX_WIDTH);
 	store32(cam.registers + REG_HEIGHT, MAX_HEIGHT);
 	store32(cam.registers + REG_EXPOSURE, 0x447a0000);
 	store32(cam.registers + REG_PIXEL, GC_PFNC_MONO8);
 	update_payload(&cam);
-	pixels = malloc(2U * MAX_WIDTH * MAX_HEIGHT);
+	capacity = cam.gendc_max_size ? cam.gendc_max_size : MAX_PIXELS;
+	pixels = malloc(2 * capacity);
 	if (!pixels) {
 		free(xml);
 		return EXIT_FAILURE;
 	}
-	options.resend_buffer = pixels + MAX_WIDTH * MAX_HEIGHT;
-	options.resend_capacity = MAX_WIDTH * MAX_HEIGHT;
+	options.resend_buffer = pixels + capacity;
+	options.resend_capacity = capacity;
 
 	rc = gc_gige_camera_open(&config, &options, 1, &camera);
 	if (rc) {

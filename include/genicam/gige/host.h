@@ -1,4 +1,4 @@
-/* GigE Vision 1.2 control and 1.2/2.x GVSP image reception. */
+/* GigE Vision 1.2 control, 1.2/2.x images, and 2.2 GenDC reception. */
 #ifndef GENICAM_GIGE_HOST_H
 #define GENICAM_GIGE_HOST_H
 
@@ -27,6 +27,8 @@ struct gc_gige_options {
 	uint16_t packet_size;
 	unsigned int timeout_ms;
 	int monitor;
+	int enable_gendc;	/* Enable GenDC when starting the stream. */
+	int exclusive;		/* Request exclusive control. */
 };
 
 /* A NULL address broadcasts on the selected or available interfaces. */

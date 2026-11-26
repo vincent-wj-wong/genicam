@@ -54,6 +54,7 @@ int gc_gige_camera_open(const struct gc_camera_config *config,
 		.timestamp_hz = config->timestamp_hz,
 		.resend_buffer = options->resend_buffer,
 		.resend_capacity = options->resend_capacity,
+		.gendc_max_size = options->gendc_max_size,
 	};
 
 	rc = gc_gige_server_open(&settings, &server);

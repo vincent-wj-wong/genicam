@@ -1,8 +1,9 @@
+#include <genicam/gendc.h>
 #include <genicam/gige.h>
 #include <genicam/pfnc.h>
 
 #include "osal/osal.h"
-#include "transport/gige/wire/protocol.h"
+#include "transport/gige/wire/gendc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,7 @@
 #define ADDRESS		0x7f000001U
 #define SENSOR_BASE	0x10000U
 #define IMAGE_SIZE	2048
+#define CONTAINER_SIZE	(IMAGE_SIZE + 1024)
 #define XML_ZIP_SIZE	4096
 
 #define CHECK(condition) do {						\
@@ -64,7 +66,8 @@ struct sensor {
 	struct osal_mutex *lock;
 	uint8_t registers[36];
 	uint8_t image[IMAGE_SIZE];
-	uint8_t cache[IMAGE_SIZE];
+	uint8_t container[CONTAINER_SIZE];
+	uint8_t cache[CONTAINER_SIZE];
 	int stopped;
 	int completed;
 };
@@ -165,7 +168,7 @@ static void sensor_done(void *context, const struct gc_frame *frame, int status)
 {
 	struct sensor *sensor = context;
 
-	CHECK(frame->data == sensor->image);
+	CHECK(frame->data == sensor->image || frame->data == sensor->container);
 	CHECK(status == GC_OK);
 	sensor->completed++;
 }
@@ -183,6 +186,9 @@ static void run_sensor(void *context)
 		.payload_type = GC_PAYLOAD_IMAGE,
 		.timestamp = 123456,
 	};
+	const struct gc_gendc_image_info info = { .container_id = 11 };
+	struct gc_frame payload;
+	uint32_t command;
 	int stopped;
 	int rc;
 
@@ -194,9 +200,18 @@ static void run_sensor(void *context)
 			return;
 		rc = gc_camera_poll(sensor->camera, 10);
 		CHECK(rc == GC_OK || rc == GC_TIMEOUT);
-		if (gc_be32(sensor->registers + 12)) {
+		command = gc_be32(sensor->registers + 12);
+		if (command) {
 			gc_put_be32(sensor->registers + 12, 0);
-			CHECK(gc_camera_submit_frame(sensor->camera, &frame,
+			payload = frame;
+			if (command == 2) {
+				CHECK(gc_gendc_encode_image(sensor->container, sizeof(sensor->container),
+							    &frame, &info, &payload.size) == GC_OK);
+				payload.data = sensor->container;
+				payload.capacity = sizeof(sensor->container);
+				payload.payload_type = GC_PAYLOAD_GENDC;
+			}
+			CHECK(gc_camera_submit_frame(sensor->camera, &payload,
 						     sensor_done, sensor) == GC_OK);
 		}
 	}
@@ -419,6 +434,121 @@ static void test_stream(struct gc_device *device, struct gc_nodemap *map,
 	osal_udp_close(socket);
 }
 
+/* GigE Vision 3.0.00 section 25.4 datagram fixture. */
+static void send_gendc_data(osal_socket socket, struct osal_endpoint peer,
+			    uint64_t block, uint32_t id, uint64_t offset,
+			    const void *data, size_t length, uint8_t kind, uint8_t flow)
+{
+	uint8_t body[16 + 512] = { 0 };
+
+	CHECK(length <= 512);
+	gc_put_be32(body, (uint32_t)length);
+	gc_put_be64(body + 4, offset);
+	body[12] = kind;
+	body[13] = flow;
+	memcpy(body + 16, data, length);
+	send_gvsp(socket, peer, block, id, 8, 1, body, length + 16);
+}
+
+static void test_gendc(struct gc_device *device, const struct sensor *sensor)
+{
+	struct osal_endpoint endpoint = { .address = ADDRESS };
+	struct osal_endpoint peer = { .address = ADDRESS };
+	struct gc_stream *stream;
+	struct gc_gendc_view view;
+	struct gc_gendc_part part;
+	struct gc_stream_stats stats;
+	uint8_t bytes[CONTAINER_SIZE];
+	uint8_t container[CONTAINER_SIZE];
+	uint8_t preliminary[512] = { 0 };
+	uint8_t table[24];
+	uint8_t leader[28] = { 0 };
+	uint8_t trailer[4] = { 0, 0, 0, 0x0b };
+	struct gc_frame frame = { .data = bytes, .capacity = sizeof(bytes) };
+	const uint64_t next = UINT64_C(0x100000004);
+	uint32_t reg;
+	uint32_t address;
+	uint32_t i;
+	uint64_t block;
+	size_t desc;
+	size_t size;
+	osal_socket socket;
+
+	CHECK(gc_stream_open(device, &stream) == GC_OK);
+	CHECK(gc_stream_start(stream) == GC_OK);
+	CHECK(gc_device_read_register(device, 0x0d24, &reg) == GC_OK && reg == 0x80);
+	CHECK(gc_device_write_register(device, 0x0d24, 0) == GC_BUSY);
+	CHECK(gc_device_read_register(device, 0x0d30, &reg) == GC_OK && reg == 9);
+	CHECK(gc_device_read_register(device, 0x0d3c, &address) == GC_OK && address);
+	CHECK(gc_device_read_register(device, address + 8, &reg) == GC_OK && reg);
+	CHECK(gc_device_read(device, reg, table, sizeof(table)) == GC_OK);
+	CHECK(gc_le16(table) == 0x7000 && gc_le32(table + 4) == sizeof(table) &&
+	      gc_le32(table + 12) == 1 && gc_le64(table + 16) == CONTAINER_SIZE);
+	CHECK(gc_device_write_register(device, SENSOR_BASE + 12, 2) == GC_OK);
+	CHECK(gc_stream_receive(stream, &frame, 1000) == GC_OK);
+	CHECK(frame.payload_type == GC_PAYLOAD_GENDC && frame.timestamp == 123456);
+	CHECK(gc_gendc_open(frame.data, frame.size, &view) == GC_OK && view.id == 11);
+	CHECK(gc_gendc_get_part(&view, 0, 0, &part) == GC_OK && part.size == IMAGE_SIZE);
+	CHECK(!memcmp(part.data, sensor->image, IMAGE_SIZE));
+	desc = view.descriptor_size;
+	size = frame.size;
+	block = frame.block_id;
+	memcpy(container, bytes, size);
+
+	CHECK(gc_device_read_register(device, GEV_STREAM_PORT, &reg) == GC_OK);
+	peer.port = (uint16_t)reg;
+	CHECK(osal_udp_open(endpoint, 0, 0, &socket) == GC_OK);
+	gc_put_be16(leader + 2, 0x000b);
+	gc_put_be64(leader + 4, 123456);
+	gc_put_be64(leader + 12, size);
+	gc_put_be32(leader + 24, (uint32_t)desc);
+
+	/* Omit the descriptor packet and recover it through extended GVCP resend. */
+	send_gvsp(socket, peer, block, 0, 1, 1, leader, sizeof(leader));
+	for (i = 0; i < 4; i++) {
+		size_t offset = desc + i * 512;
+
+		send_gendc_data(socket, peer, block, i + 2, offset, container + offset,
+				512, 0, i == 3 ? 2 : 0);
+	}
+	send_gvsp(socket, peer, block, 6, 2, 1, trailer, sizeof(trailer));
+	CHECK(gc_stream_receive(stream, &frame, 1000) == GC_OK);
+	CHECK(frame.size == size && !memcmp(frame.data, container, size));
+
+	/* Exercise preliminary and mixed descriptors independently of the sender. */
+	leader[20] = 1;
+	send_gvsp(socket, peer, next, 0, 1, 1, leader, sizeof(leader));
+	send_gvsp(socket, peer, next, 8, 2, 1, trailer, sizeof(trailer));
+	send_gendc_data(socket, peer, next, 1, 0, preliminary, desc, 0x0f, 1);
+	send_gendc_data(socket, peer, next, 2, size + 1, container, 512, 0, 0);
+	send_gendc_data(socket, peer, next, 2, size - 512, container + size - 512,
+			512, 0, 0);
+	send_gendc_data(socket, peer, next, 2, size - 512, container + size - 512,
+			512, 0, 0);
+	send_gendc_data(socket, peer, next, 3, 0, container, 512, 0x0e, 0);
+	send_gendc_data(socket, peer, next, 4, 512, container + 512, 512, 0, 0);
+	send_gendc_data(socket, peer, next, 5, 1024, container + 1024, 512, 0, 0);
+	send_gendc_data(socket, peer, next, 6, 1536, container + 1536, size - 2048, 0, 0);
+	send_gendc_data(socket, peer, next, 7, 0, container, 0, 0, 2);
+	CHECK(gc_stream_receive(stream, &frame, 1000) == GC_OK);
+	CHECK(frame.block_id == next && frame.size == size && !memcmp(bytes, container, size));
+
+	/* An overlap between distinct packet IDs invalidates the block. */
+	leader[20] = 0;
+	send_gvsp(socket, peer, next + 1, 0, 1, 1, leader, sizeof(leader));
+	send_gendc_data(socket, peer, next + 1, 1, 0, container, desc, 0x0d, 1);
+	send_gendc_data(socket, peer, next + 1, 2, desc - 1, container + desc - 1, 512, 0, 2);
+	send_gvsp(socket, peer, next + 1, 3, 2, 1, trailer, sizeof(trailer));
+	CHECK(gc_stream_receive(stream, &frame, 25) == GC_TIMEOUT);
+	CHECK(gc_stream_get_stats(stream, &stats) == GC_OK);
+	CHECK(stats.completed == 3 && stats.incomplete == 1 && stats.duplicates == 1 &&
+	      stats.resend_requests >= 1 && stats.invalid_packets == 2);
+	CHECK(gc_stream_stop(stream) == GC_OK);
+	CHECK(gc_device_read_register(device, 0x0d24, &reg) == GC_OK && !reg);
+	osal_udp_close(socket);
+	gc_stream_close(stream);
+}
+
 int main(void)
 {
 	struct sensor sensor = { 0 };
@@ -464,6 +594,7 @@ int main(void)
 	config.timestamp_hz = 1000000;
 	camera_options.resend_buffer = sensor.cache;
 	camera_options.resend_capacity = sizeof(sensor.cache);
+	camera_options.gendc_max_size = sizeof(sensor.container);
 	CHECK(gc_gige_camera_open(&config, &camera_options, 2, &sensor.camera) == GC_OK);
 	thread = osal_thread_create(run_sensor, &sensor);
 	CHECK(thread);
@@ -536,13 +667,16 @@ int main(void)
 	test_stream(device, map, &sensor);
 	gc_nodemap_close(map);
 	gc_device_close(device);
+	options.enable_gendc = 1;
+	options.packet_size = 576;
 	CHECK(gc_gige_open(&options, &device) == GC_OK);
+	test_gendc(device, &sensor);
 	gc_device_close(device);
 	osal_mutex_lock(sensor.lock);
 	sensor.stopped = 1;
 	osal_mutex_unlock(sensor.lock);
 	osal_thread_join(thread);
-	CHECK(sensor.completed == 2);
+	CHECK(sensor.completed == 3);
 	gc_camera_close(sensor.camera);
 	osal_mutex_destroy(sensor.lock);
 	test_pending_ack();

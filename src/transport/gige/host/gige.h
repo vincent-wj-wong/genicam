@@ -21,6 +21,7 @@ struct gige_device {
 	uint16_t request;
 	uint16_t packet_size;
 	int monitor;
+	int enable_gendc;
 	int stopping;
 	int stream_open;
 };

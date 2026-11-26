@@ -45,6 +45,16 @@ void gvsp_write_header(uint8_t *buffer, uint16_t status, uint16_t block,
 	gc_put_be32(buffer + 4, (uint32_t)kind << 24 | id);
 }
 
+void gvsp_write_extended(uint8_t *buffer, uint64_t block, uint32_t id,
+			 unsigned int kind, int resent)
+{
+	gc_put_be16(buffer, resent ? 0x0100 : 0);
+	gc_put_be16(buffer + 2, resent ? 1 : 0);
+	gc_put_be32(buffer + 4, (uint32_t)(GVSP_EXTENDED | kind) << 24);
+	gc_put_be64(buffer + 8, block);
+	gc_put_be32(buffer + 16, id);
+}
+
 int gvsp_read_image_leader(const struct gvsp_packet *packet, struct gc_frame *frame)
 {
 	const uint8_t *data = packet->body;

@@ -1,5 +1,7 @@
 #include "internal.h"
 
+#include <genicam/gendc.h>
+
 #include "common/frame_queue.h"
 
 #include <stdlib.h>
@@ -37,22 +39,35 @@ int gc_camera_submit_frame(struct gc_camera *camera, const struct gc_frame *fram
 			    gc_camera_frame_done done, void *context)
 {
 	struct gc_frame_slot slot;
+	struct gc_gendc_view view;
 	size_t expected;
 	int rc;
 
 	if (!camera || !frame || !done || !frame->data || !frame->size ||
 	    frame->size > frame->capacity)
 		return GC_INVALID;
-	if (frame->payload_type != GC_PAYLOAD_IMAGE)
-		return GC_UNSUPPORTED;
 	slot.frame = *frame;
 	slot.done = done;
 	slot.context = context;
-	rc = gc_image_layout(&slot.frame, &expected);
-	if (rc)
-		return rc;
-	if (frame->size != expected || (frame->stride && frame->stride != slot.frame.stride))
-		return GC_INVALID;
+	switch (frame->payload_type) {
+	case GC_PAYLOAD_IMAGE:
+		rc = gc_image_layout(&slot.frame, &expected);
+		if (rc)
+			return rc;
+		if (frame->size != expected ||
+		    (frame->stride && frame->stride != slot.frame.stride))
+			return GC_INVALID;
+		break;
+	case GC_PAYLOAD_GENDC:
+		rc = gc_gendc_open(frame->data, frame->size, &view);
+		if (rc)
+			return rc;
+		if (frame->size != view.data_offset + view.data_size)
+			return GC_INVALID;
+		break;
+	default:
+		return GC_UNSUPPORTED;
+	}
 
 	osal_mutex_lock(camera->queue.lock);
 	if (camera->closing)

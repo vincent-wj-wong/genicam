@@ -187,7 +187,7 @@ int gige_request_resend(struct gige_device *dev, uint64_t block, int extended,
 	int rc;
 
 	osal_mutex_lock(dev->lock);
-	gvcp_header(packet, GVCP_REQUEST << 8 | (extended ? 0x10 : 0),
+	gvcp_header(packet, GVCP_REQUEST << 8 | (extended ? GVCP_EXTENDED_IDS : 0),
 		    GVCP_RESEND, length, next_request(dev));
 	if (extended)
 		gc_put_be64(packet + GVCP_HEADER + 12, block);
@@ -514,7 +514,8 @@ int gc_gige_open(const struct gc_gige_options *options,
 	uint32_t value;
 	int rc;
 
-	if (!options || !options->address || !device)
+	if (!options || !options->address || !device ||
+	    (options->monitor && options->exclusive))
 		return GC_INVALID;
 	*device = NULL;
 	if (options->packet_size &&
@@ -546,6 +547,7 @@ int gc_gige_open(const struct gc_gige_options *options,
 	dev->packet_size = options->packet_size ? options->packet_size :
 						  GEV_DEFAULT_PACKET;
 	dev->monitor = options->monitor;
+	dev->enable_gendc = options->enable_gendc;
 	dev->device.ops = &device_ops;
 	dev->device.context = dev;
 	rc = osal_udp_open(dev->local, 0, 0, &dev->control);
@@ -562,7 +564,9 @@ int gc_gige_open(const struct gc_gige_options *options,
 	    !gige_read_reg(dev, GEV_TICK_LO, &low))
 		dev->timestamp_hz = (uint64_t)high << 32 | low;
 	if (!dev->monitor) {
-		rc = gige_write_reg(dev, GEV_CONTROL, GEV_CONTROL_CONTROL);
+		rc = gige_write_reg(dev, GEV_CONTROL,
+				     options->exclusive ? GEV_CONTROL_EXCLUSIVE :
+							  GEV_CONTROL_CONTROL);
 		if (rc)
 			goto error;
 		dev->heartbeat = GEV_DEFAULT_HEARTBEAT;

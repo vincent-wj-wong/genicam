@@ -1,5 +1,6 @@
-/* GigE Vision 1.2/2.x GVSP single-channel image reception. */
+/* GigE Vision 1.2/2.x image and 3.0.00 section 25.4 GenDC reception. */
 #include "gige.h"
+#include "gendc.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -18,14 +19,20 @@ struct gige_stream {
 	struct osal_endpoint local;
 	struct gc_stream_stats stats;
 	uint32_t packet_size;
+	uint32_t gendc_packets;
+	uint32_t previous_config;
+	struct gendc_range *ranges;
 	uint8_t packet[GEV_MAX_PACKET];
 	uint8_t seen[PACKET_BITMAP];
 	int running;
 	int receiving;
+	int restore_config;
+	int port_pending;
 };
 
 struct assembly {
 	struct gc_frame frame;
+	struct gendc_block gendc;
 	unsigned int received;
 	uint32_t last_data;
 	uint32_t trailer;
@@ -58,16 +65,23 @@ static int frame_leader(struct gige_stream *stream, struct assembly *assembly,
 	assembly->frame.data = frame->data;
 	assembly->frame.capacity = frame->capacity;
 	assembly->frame.timestamp_hz = stream->device->timestamp_hz;
-	rc = gvsp_read_image_leader(packet, &assembly->frame);
-	if (rc)
-		return rc;
-
-	rc = gc_image_layout(&assembly->frame, &expected);
-	if (rc && rc != GC_UNSUPPORTED)
-		return rc;
-	if (expected > frame->capacity)
-		return GC_BUFFER_SMALL;
-	assembly->expected_size = expected;
+	if (packet->size >= 4 && gc_be16(packet->body + 2) == GC_PAYLOAD_GENDC) {
+		if (!stream->gendc_packets)
+			return GC_UNSUPPORTED;
+		rc = gendc_read_leader(packet, &assembly->frame, &assembly->gendc);
+		if (rc)
+			return rc;
+	} else {
+		rc = gvsp_read_image_leader(packet, &assembly->frame);
+		if (rc)
+			return rc;
+		rc = gc_image_layout(&assembly->frame, &expected);
+		if (rc && rc != GC_UNSUPPORTED)
+			return rc;
+		if (expected > frame->capacity)
+			return GC_BUFFER_SMALL;
+		assembly->expected_size = expected;
+	}
 	assembly->payload_size = stream->packet_size - GEV_UDP_OVERHEAD -
 				 (packet->extended ? GVSP_EXT_HEADER : GVSP_HEADER);
 	assembly->extended = packet->extended;
@@ -145,6 +159,46 @@ static int frame_trailer(struct assembly *assembly,
 	return GC_OK;
 }
 
+static int packet_seen(const struct gige_stream *stream, uint32_t id)
+{
+	return stream->seen[id / 8] & (1U << (id % 8));
+}
+
+static int assemble_gendc(struct gige_stream *stream, struct assembly *assembly,
+			   const struct gvsp_packet *packet)
+{
+	uint32_t id = packet->id;
+	int rc;
+
+	if (!id || id >= stream->gendc_packets)
+		return GC_PROTOCOL;
+	if (packet->kind == GVSP_TRAILER) {
+		if (id < 2 || id <= assembly->last_data ||
+		    (assembly->trailer && id != assembly->trailer) ||
+		    packet->size != GVSP_GENDC_TRAILER_SIZE ||
+		    gc_be16(packet->body + 2) != GC_PAYLOAD_GENDC)
+			return GC_PROTOCOL;
+		assembly->trailer = id;
+		return GC_OK;
+	}
+	if (packet->kind != GVSP_GENDC_DATA || packet->size > assembly->payload_size ||
+	    (assembly->trailer && id >= assembly->trailer))
+		return GC_PROTOCOL;
+	if (packet_seen(stream, id)) {
+		stream->stats.duplicates++;
+		return GC_OK;
+	}
+	rc = gendc_read_data(packet, &assembly->frame, &assembly->gendc,
+			     &stream->ranges[id - 1]);
+	if (rc)
+		return rc;
+	stream->seen[id / 8] |= (uint8_t)(1U << (id % 8));
+	if (id > assembly->last_data)
+		assembly->last_data = id;
+	assembly->received++;
+	return GC_OK;
+}
+
 static int frame_all_in(struct gige_stream *stream, const struct gvsp_packet *packet,
 			 struct gc_frame *frame)
 {
@@ -212,33 +266,42 @@ static int assemble(struct gige_stream *stream, struct assembly *assembly,
 	if (!assembly->active || assembly->frame.block_id != packet->block ||
 	    assembly->extended != packet->extended)
 		return GC_OK;
-	switch (packet->kind) {
-	case GVSP_DATA:
-		rc = frame_data(stream, assembly, packet);
-		break;
-	case GVSP_TRAILER:
-		rc = frame_trailer(assembly, packet);
-		break;
-	default:
-		return GC_PROTOCOL;
+	if (assembly->gendc.max_size) {
+		rc = assemble_gendc(stream, assembly, packet);
+	} else {
+		switch (packet->kind) {
+		case GVSP_DATA:
+			rc = frame_data(stream, assembly, packet);
+			break;
+		case GVSP_TRAILER:
+			rc = frame_trailer(assembly, packet);
+			break;
+		default:
+			return GC_PROTOCOL;
+		}
 	}
 	if (rc)
 		return rc;
 
 	if (assembly->trailer && assembly->received == assembly->trailer - 1) {
-		if (assembly->expected_size &&
-		    assembly->expected_size != assembly->received_size)
-			return GC_PROTOCOL;
-		assembly->frame.size = assembly->received_size;
+		if (assembly->gendc.max_size) {
+			rc = gendc_finish(&assembly->frame, &assembly->gendc, stream->ranges,
+					  assembly->received);
+			if (rc) {
+				assembly->active = 0;
+				stream->stats.incomplete++;
+				return rc;
+			}
+		} else {
+			if (assembly->expected_size &&
+			    assembly->expected_size != assembly->received_size)
+				return GC_PROTOCOL;
+			assembly->frame.size = assembly->received_size;
+		}
 		*frame = assembly->frame;
 		*complete = 1;
 	}
 	return GC_OK;
-}
-
-static int packet_seen(const struct gige_stream *stream, uint32_t id)
-{
-	return stream->seen[id / 8] & (1U << (id % 8));
 }
 
 static void request_missing(struct gige_stream *stream, struct assembly *assembly)
@@ -334,6 +397,74 @@ static int stream_receive(void *context, struct gc_frame *frame,
 	return rc;
 }
 
+static int restore_gendc(struct gige_stream *stream)
+{
+	int rc;
+
+	stream->gendc_packets = 0;
+	if (!stream->restore_config)
+		return GC_OK;
+	rc = gc_device_write_register(&stream->device->device, GEV_STREAM_CONFIG,
+				       stream->previous_config);
+	if (!rc)
+		stream->restore_config = 0;
+	return rc;
+}
+
+static int reset_stream(struct gige_stream *stream)
+{
+	int rc;
+
+	stream->running = 0;
+	if (stream->port_pending) {
+		rc = gc_device_write_register(&stream->device->device, GEV_STREAM_PORT, 0);
+		if (rc)
+			return rc;
+		stream->port_pending = 0;
+	}
+	return restore_gendc(stream);
+}
+
+static int enable_gendc(struct gige_stream *stream)
+{
+	struct gc_device *dev = &stream->device->device;
+	struct gendc_range *ranges;
+	uint32_t capability;
+	uint32_t config;
+	uint32_t count;
+	int rc;
+
+	rc = gc_device_read_register(dev, GEV_STREAM_CAPABILITY, &capability);
+	if (rc)
+		return rc;
+	if ((capability & (GEV_GENDC_MODE | GEV_MAX_PACKETS_SUPPORT)) !=
+	    (GEV_GENDC_MODE | GEV_MAX_PACKETS_SUPPORT))
+		return GC_UNSUPPORTED;
+	rc = gc_device_read_register(dev, GEV_STREAM_CONFIG, &config);
+	if (rc)
+		return rc;
+	if (!(config & GEV_GENDC_MODE)) {
+		rc = gc_device_write_register(dev, GEV_STREAM_CONFIG, config | GEV_GENDC_MODE);
+		if (rc)
+			return rc;
+		stream->previous_config = config;
+		stream->restore_config = 1;
+	}
+	rc = gc_device_read_register(dev, GEV_STREAM_MAX_PACKETS, &count);
+	if (rc)
+		return rc;
+	if (count < 3)
+		return GC_PROTOCOL;
+	if (count > PACKET_LIMIT)
+		return GC_UNSUPPORTED;
+	ranges = realloc(stream->ranges, (count - 2) * sizeof(*ranges));
+	if (!ranges)
+		return GC_NOMEM;
+	stream->ranges = ranges;
+	stream->gendc_packets = count;
+	return GC_OK;
+}
+
 static int stream_start(void *context)
 {
 	struct gige_stream *stream = context;
@@ -350,6 +481,9 @@ static int stream_start(void *context)
 		rc = GC_BUSY;
 		goto out;
 	}
+	rc = reset_stream(stream);
+	if (rc)
+		goto out;
 
 	/* Remove old datagrams before the next acquisition. */
 	for (i = 0; i < 4096; i++) {
@@ -374,11 +508,17 @@ static int stream_start(void *context)
 	if (!rc)
 		rc = gc_device_write_register(&dev->device, GEV_STREAM_IP,
 					     stream->local.address);
-	if (!rc)
+	if (!rc && dev->enable_gendc)
+		rc = enable_gendc(stream);
+	if (!rc) {
+		stream->port_pending = 1;
 		rc = gc_device_write_register(&dev->device, GEV_STREAM_PORT,
 					     stream->local.port);
+	}
 	if (!rc)
 		stream->running = 1;
+	else
+		reset_stream(stream);
 out:
 	osal_mutex_unlock(stream->lock);
 	return rc;
@@ -387,14 +527,10 @@ out:
 static int stream_stop(void *context)
 {
 	struct gige_stream *stream = context;
-	struct gige_device *dev = stream->device;
-	int rc = GC_OK;
+	int rc;
 
 	osal_mutex_lock(stream->lock);
-	if (stream->running) {
-		stream->running = 0;
-		rc = gc_device_write_register(&dev->device, GEV_STREAM_PORT, 0);
-	}
+	rc = reset_stream(stream);
 	osal_mutex_unlock(stream->lock);
 	return rc;
 }
@@ -420,6 +556,7 @@ static void stream_close(void *context)
 	osal_mutex_lock(dev->lock);
 	dev->stream_open = 0;
 	osal_mutex_unlock(dev->lock);
+	free(stream->ranges);
 	free(stream);
 }
 

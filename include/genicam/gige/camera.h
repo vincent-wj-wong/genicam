@@ -1,4 +1,4 @@
-/* GigE Vision 1.2 IPv4/UDP single-channel camera profile. */
+/* GigE Vision 1.2 and 2.2 GenDC IPv4/UDP camera profiles. */
 #ifndef GENICAM_GIGE_CAMERA_H
 #define GENICAM_GIGE_CAMERA_H
 
@@ -16,6 +16,7 @@ struct gc_gige_camera_options {
 	uint16_t port;
 	void *resend_buffer;
 	size_t resend_capacity;
+	size_t gendc_max_size;	/* Channel payload cap. Zero disables GenDC. */
 };
 
 /* The XML, callback context, and resend workspace live until close. */
@@ -42,6 +43,7 @@ struct gc_gige_server_config {
 	/* Optional workspace for keeping the most recent frame. */
 	void *resend_buffer;
 	size_t resend_capacity;
+	size_t gendc_max_size;
 };
 
 /* XML, callback context, and resend workspace live until close. */
