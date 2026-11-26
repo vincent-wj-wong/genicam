@@ -55,6 +55,8 @@ int gc_gige_camera_open(const struct gc_camera_config *config,
 		.resend_buffer = options->resend_buffer,
 		.resend_capacity = options->resend_capacity,
 		.gendc_max_size = options->gendc_max_size,
+		.gendc_descriptor_address = options->gendc_descriptor_address,
+		.gendc_descriptor_size = options->gendc_descriptor_size,
 	};
 
 	rc = gc_gige_server_open(&settings, &server);

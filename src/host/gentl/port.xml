@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- GenApi schema 1.1, GenTL SFNC 1.2 local port. -->
+<RegisterDescription xmlns="http://www.genicam.org/GenApi/Version_1_1"
+    ModelName="GenicamGigEProducer" VendorName="GenicamSDK" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="A1E23E18-B3F8-4F21-A2CF-1EAAA07EF893"
+    VersionGuid="13D8ED07-3D1A-49BC-B816-C8FDE2CD65C1">
+  <Category Name="Root">
+    <pFeature>TLType</pFeature>
+  </Category>
+  <Enumeration Name="TLType">
+    <EnumEntry Name="GEV"><Value>1</Value></EnumEntry>
+    <Value>1</Value>
+  </Enumeration>
+  <Port Name="Port"/>
+</RegisterDescription>

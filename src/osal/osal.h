@@ -31,6 +31,7 @@ uint64_t osal_monotonic_us(void);
 void osal_msleep(unsigned int ms);
 uint64_t osal_deadline(unsigned int ms);
 unsigned int osal_remaining_ms(uint64_t deadline);
+int osal_module_path(const void *address, char *path, size_t capacity);
 int osal_ipv4_parse(const char *text, uint32_t *address);
 void osal_ipv4_format(uint32_t address, char text[16]);
 int osal_ipv4_interfaces(struct osal_interface *list, size_t capacity,

@@ -43,6 +43,7 @@ int main(void)
 		.flags = GC_GENDC_TIMESTAMP_PTP,
 	};
 	uint8_t buffer[512];
+	uint8_t prefetch[176];
 	struct gc_frame frame = {
 		.data = buffer,
 		.capacity = sizeof(pixels),
@@ -111,6 +112,16 @@ int main(void)
 	CHECK(gc_gendc_get_part(&view, 0, 0, &part) == GC_OK);
 	CHECK(part.x_padding == 1 && part.y_padding == 1 && part.size == sizeof(pixels));
 	CHECK(!memcmp(part.data, pixels, sizeof(pixels)));
+
+	frame.data = NULL;
+	frame.capacity = 0;
+	CHECK(gc_gendc_encode_image_prefetch(NULL, 0, &frame, &image, &size) == GC_BUFFER_SMALL);
+	CHECK(size == sizeof(prefetch));
+	CHECK(gc_gendc_encode_image_prefetch(prefetch, sizeof(prefetch), &frame,
+					     &image, &size) == GC_OK);
+	CHECK(size == sizeof(prefetch) && prefetch[24] == 0x20);
+	buffer[24] = 0x20;
+	CHECK(!memcmp(buffer, prefetch, sizeof(prefetch)));
 	CHECK(gc_pfnc_row_size(GC_PFNC_BAYER_RG12P, 5, &size) == GC_OK && size == 8);
 	return EXIT_SUCCESS;
 }

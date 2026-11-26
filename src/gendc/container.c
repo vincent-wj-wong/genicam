@@ -14,6 +14,7 @@
 #define COMPONENT_FIXED	48
 #define PART_FIXED	40
 #define IMAGE_HEADER	56
+#define VARIABLE_TIMESTAMP (1U << 5)
 #define ARRAY_OFFSET	8
 #define IMAGE_DESCRIPTOR (CONTAINER_FIXED + COMPONENT_FIXED + IMAGE_HEADER + 2 * ARRAY_OFFSET)
 
@@ -257,36 +258,15 @@ int gc_gendc_get_part(const struct gc_gendc_view *view, uint32_t component_index
 	return read_part(view, header, index, part);
 }
 
-int gc_gendc_encode_image(void *data, size_t capacity, const struct gc_frame *frame,
-			   const struct gc_gendc_image_info *info, size_t *size)
+static void write_descriptor(uint8_t *bytes, const struct gc_frame *frame,
+			     const struct gc_gendc_image_info *info,
+			     size_t expected, uint16_t variable)
 {
-	uint8_t *bytes = data;
 	uint8_t *component;
 	uint8_t *part;
-	struct gc_frame image;
-	size_t expected;
-	int rc;
 
-	if (!frame || !frame->data || !info || !size ||
-	    info->timestamp_ns > INT64_MAX || (info->flags & ~GC_GENDC_TIMESTAMP_PTP))
-		return GC_INVALID;
-	if (frame->payload_type != GC_PAYLOAD_IMAGE)
-		return GC_UNSUPPORTED;
-	image = *frame;
-	rc = gc_image_layout(&image, &expected);
-	if (rc)
-		return rc;
-	if (frame->size != expected || frame->capacity < expected ||
-	    (frame->stride && frame->stride != image.stride) ||
-	    expected > SIZE_MAX - IMAGE_DESCRIPTOR)
-		return GC_INVALID;
-
-	*size = IMAGE_DESCRIPTOR + expected;
-	if (!bytes || capacity < *size)
-		return GC_BUFFER_SMALL;
 	component = bytes + CONTAINER_FIXED + ARRAY_OFFSET;
 	part = component + COMPONENT_FIXED + ARRAY_OFFSET;
-	memmove(bytes + IMAGE_DESCRIPTOR, frame->data, expected);
 	memset(bytes, 0, IMAGE_DESCRIPTOR);
 
 	memcpy(bytes, "GNDC", 4);
@@ -296,6 +276,7 @@ int gc_gendc_encode_image(void *data, size_t capacity, const struct gc_frame *fr
 	gc_put_le16(bytes + 10, info->flags);
 	gc_put_le32(bytes + 12, CONTAINER_FIXED + ARRAY_OFFSET);
 	gc_put_le64(bytes + 16, info->container_id);
+	gc_put_le16(bytes + 24, variable);
 	gc_put_le64(bytes + 32, expected);
 	gc_put_le64(bytes + 40, IMAGE_DESCRIPTOR);
 	gc_put_le32(bytes + 48, IMAGE_DESCRIPTOR);
@@ -325,5 +306,59 @@ int gc_gendc_encode_image(void *data, size_t capacity, const struct gc_frame *fr
 	gc_put_le32(part + 44, frame->height);
 	gc_put_le16(part + 48, frame->x_padding);
 	gc_put_le16(part + 50, frame->y_padding);
+}
+
+static int image_size(const struct gc_frame *frame, const struct gc_gendc_image_info *info,
+		       size_t *size, size_t *expected)
+{
+	struct gc_frame image;
+	int rc;
+
+	if (!frame || !info || !size || info->timestamp_ns > INT64_MAX ||
+	    (info->flags & ~GC_GENDC_TIMESTAMP_PTP))
+		return GC_INVALID;
+	if (frame->payload_type != GC_PAYLOAD_IMAGE)
+		return GC_UNSUPPORTED;
+	image = *frame;
+	rc = gc_image_layout(&image, expected);
+	if (rc)
+		return rc;
+	if (frame->stride && frame->stride != image.stride)
+		return GC_INVALID;
+	return GC_OK;
+}
+
+int gc_gendc_encode_image(void *data, size_t capacity, const struct gc_frame *frame,
+			   const struct gc_gendc_image_info *info, size_t *size)
+{
+	size_t expected;
+	int rc = image_size(frame, info, size, &expected);
+
+	if (rc)
+		return rc;
+	if (!frame->data || frame->size != expected || frame->capacity < expected ||
+	    expected > SIZE_MAX - IMAGE_DESCRIPTOR)
+		return GC_INVALID;
+	*size = IMAGE_DESCRIPTOR + expected;
+	if (!data || capacity < *size)
+		return GC_BUFFER_SMALL;
+	memmove((uint8_t *)data + IMAGE_DESCRIPTOR, frame->data, expected);
+	write_descriptor(data, frame, info, expected, 0);
+	return GC_OK;
+}
+
+int gc_gendc_encode_image_prefetch(void *data, size_t capacity,
+				    const struct gc_frame *frame,
+				    const struct gc_gendc_image_info *info, size_t *size)
+{
+	size_t expected;
+	int rc = image_size(frame, info, size, &expected);
+
+	if (rc)
+		return rc;
+	*size = IMAGE_DESCRIPTOR;
+	if (!data || capacity < *size)
+		return GC_BUFFER_SMALL;
+	write_descriptor(data, frame, info, expected, VARIABLE_TIMESTAMP);
 	return GC_OK;
 }

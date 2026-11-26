@@ -10,6 +10,10 @@
 #define GC_SFNC_PAYLOAD_SIZE		"PayloadSize"
 #define GC_SFNC_EXPOSURE_TIME		"ExposureTime"
 #define GC_SFNC_GAIN			"Gain"
+#define GC_SFNC_GENDC_STREAMING_MODE	"GenDCStreamingMode"
+#define GC_SFNC_GENDC_STREAMING_STATUS	"GenDCStreamingStatus"
+#define GC_SFNC_GENDC_DESCRIPTOR	"GenDCDescriptor"
+#define GC_SFNC_GENDC_FLOW_TABLE		"GenDCFlowMappingTable"
 #define GC_SFNC_ACQUISITION_START	"AcquisitionStart"
 #define GC_SFNC_ACQUISITION_STOP	"AcquisitionStop"
 

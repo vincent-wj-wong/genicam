@@ -18,6 +18,9 @@
 #include <iphlpapi.h>
 #else
 #include <arpa/inet.h>
+#ifdef GC_OSAL_MODULE_PATH
+#include <dlfcn.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -27,6 +30,44 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#endif
+
+#ifdef GC_OSAL_MODULE_PATH
+int osal_module_path(const void *address, char *path, size_t capacity)
+{
+#ifdef _WIN32
+	HMODULE module;
+	DWORD count;
+
+	if (!address || !path || !capacity || capacity > UINT32_MAX)
+		return GC_INVALID;
+	if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+				GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+				(const char *)address, &module))
+		return GC_NOT_FOUND;
+	count = GetModuleFileNameA(module, path, (DWORD)capacity);
+	if (!count)
+		return GC_IO;
+	return count < capacity ? GC_OK : GC_BUFFER_SMALL;
+#else
+	Dl_info info;
+	char *absolute;
+	size_t size;
+
+	if (!address || !path || !capacity)
+		return GC_INVALID;
+	if (!dladdr(address, &info) || !info.dli_fname)
+		return GC_NOT_FOUND;
+	absolute = realpath(info.dli_fname, NULL);
+	if (!absolute)
+		return GC_NOT_FOUND;
+	size = strlen(absolute) + 1;
+	if (size <= capacity)
+		memcpy(path, absolute, size);
+	free(absolute);
+	return size <= capacity ? GC_OK : GC_BUFFER_SMALL;
+#endif
+}
 #endif
 
 struct osal_mutex {

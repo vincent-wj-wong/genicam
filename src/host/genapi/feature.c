@@ -147,7 +147,8 @@ static int get_reg_info(struct gc_nodemap *map, const struct node *node,
 	rc = integer_property(map, node, PROP_LENGTH, PROP_PLENGTH, depth, &value);
 	if (rc)
 		return rc;
-	if (value < 1 || value > STRING_LIMIT)
+	if (value < 1 || (uint64_t)value > SIZE_MAX ||
+	    (node->type != NODE_REGISTER && value > STRING_LIMIT))
 		return GC_PROTOCOL;
 	info->address = address;
 	info->length = (size_t)value;
@@ -719,6 +720,33 @@ int gc_feature_set_float(struct gc_nodemap *map, const char *name, double value)
 		return GC_INVALID;
 	osal_mutex_lock(map->lock);
 	rc = write_float(map, gc_node_find(map, name), 0, value);
+	osal_mutex_unlock(map->lock);
+	return rc;
+}
+
+int gc_feature_get_register(struct gc_nodemap *map, const char *name, void *data,
+			     size_t *size)
+{
+	struct reg_info info;
+	const struct node *node;
+	size_t capacity;
+	int rc;
+
+	if (!map || !name || !size)
+		return GC_INVALID;
+	osal_mutex_lock(map->lock);
+	node = gc_node_find(map, name);
+	rc = check_access(map, node, 0, 0);
+	if (!rc)
+		rc = node->type == NODE_REGISTER ? get_reg_info(map, node, 0, &info) :
+						 GC_UNSUPPORTED;
+	if (!rc) {
+		capacity = data ? *size : 0;
+		*size = info.length;
+		if (data)
+			rc = capacity < info.length ? GC_BUFFER_SMALL :
+			     gc_device_read(map->device, info.address, data, info.length);
+	}
 	osal_mutex_unlock(map->lock);
 	return rc;
 }

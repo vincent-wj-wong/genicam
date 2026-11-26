@@ -28,14 +28,21 @@
 #define REG_OFFSET_X	60
 #define REG_OFFSET_Y	64
 #define REG_ACQ_MODE	68
+#define REG_GENDC_MODE	72
+#define REG_GENDC_CAP	76
+#define REG_GENDC_DESC	0x100
+#define MAX_DESCRIPTOR	256
 
 #define MAX_XML_SIZE	(8U * 1024U * 1024U)
 #define MAX_INTERFACES	32
 #define XML_PATH_SIZE	4096
 
 struct camera {
-	uint8_t registers[REG_ACQ_MODE + 4];
+	uint8_t registers[REG_GENDC_CAP + 4];
+	uint8_t descriptor[MAX_DESCRIPTOR];
+	size_t descriptor_size;
 	uint32_t frame_id;
+	uint64_t gendc_id;
 	int frame_pending;
 	size_t gendc_max_size;
 };
@@ -62,15 +69,34 @@ static void store32(uint8_t *data, uint32_t value)
 	data[3] = (uint8_t)value;
 }
 
-static void update_payload(struct camera *cam)
+static struct gc_frame camera_image(const struct camera *cam)
 {
+	return (struct gc_frame) {
+		.capacity = MAX_PIXELS,
+		.width = load32(cam->registers + REG_WIDTH),
+		.height = load32(cam->registers + REG_HEIGHT),
+		.pixel_format = GC_PFNC_MONO8,
+		.payload_type = GC_PAYLOAD_IMAGE,
+	};
+}
+
+static int update_payload(struct camera *cam)
+{
+	const struct gc_gendc_image_info info = { 0 };
+	struct gc_frame frame = camera_image(cam);
+	size_t size = (size_t)frame.width * frame.height;
+	int rc;
+
 	if (cam->gendc_max_size) {
-		store32(cam->registers + REG_PAYLOAD, (uint32_t)cam->gendc_max_size);
-		return;
+		rc = gc_gendc_encode_image_prefetch(cam->descriptor, sizeof(cam->descriptor),
+						    &frame, &info, &cam->descriptor_size);
+		if (rc)
+			return rc;
+		if (load32(cam->registers + REG_GENDC_MODE))
+			size += cam->descriptor_size;
 	}
-	store32(cam->registers + REG_PAYLOAD,
-		load32(cam->registers + REG_WIDTH) *
-		load32(cam->registers + REG_HEIGHT));
+	store32(cam->registers + REG_PAYLOAD, (uint32_t)size);
+	return GC_OK;
 }
 
 static int camera_read(void *context, uint64_t address, void *data, size_t size)
@@ -78,6 +104,13 @@ static int camera_read(void *context, uint64_t address, void *data, size_t size)
 	struct camera *cam = context;
 	uint64_t offset = address - REG_BASE;
 
+	if (offset >= REG_GENDC_DESC && offset - REG_GENDC_DESC < cam->descriptor_size) {
+		offset -= REG_GENDC_DESC;
+		if (size > cam->descriptor_size - offset)
+			return GC_NOT_FOUND;
+		memcpy(data, cam->descriptor + offset, size);
+		return GC_OK;
+	}
 	if (offset >= sizeof(cam->registers) || size > sizeof(cam->registers) - offset)
 		return GC_NOT_FOUND;
 	memcpy(data, cam->registers + offset, size);
@@ -131,49 +164,48 @@ static int camera_write(void *context, uint64_t address, const void *data, size_
 		if (value)
 			return GC_INVALID;
 		break;
+	case REG_GENDC_MODE:
+		if (!cam->gendc_max_size || value > 1)
+			return GC_INVALID;
+		if (load32(cam->registers + REG_ACQUISITION))
+			return GC_ACCESS;
+		break;
 	default:
 		return GC_ACCESS;
 	}
 	memcpy(cam->registers + offset, data, size);
-	update_payload(cam);
-	return GC_OK;
+	return update_payload(cam);
 }
 
 static void frame_done(void *context, const struct gc_frame *frame, int status)
 {
 	struct camera *cam = context;
 
-	(void)frame;
-	(void)status;
+	if (!status && frame->payload_type == GC_PAYLOAD_GENDC)
+		cam->gendc_id++;
 	cam->frame_pending = 0;
 }
 
 static int submit_frame(struct gc_camera *camera, struct camera *cam,
 			 uint8_t *pixels, uint64_t timestamp)
 {
-	struct gc_frame frame = {
-		.data = pixels,
-		.capacity = MAX_PIXELS,
-		.width = load32(cam->registers + REG_WIDTH),
-		.height = load32(cam->registers + REG_HEIGHT),
-		.pixel_format = GC_PFNC_MONO8,
-		.payload_type = GC_PAYLOAD_IMAGE,
-		.timestamp = timestamp,
-	};
+	struct gc_frame frame = camera_image(cam);
 	struct gc_gendc_image_info info = {
-		.container_id = cam->frame_id,
+		.container_id = cam->gendc_id,
 		.timestamp_ns = timestamp * 1000,
 	};
 	uint32_t x;
 	uint32_t y;
 	int rc;
 
+	frame.data = pixels;
+	frame.timestamp = timestamp;
 	frame.size = (size_t)frame.width * frame.height;
 	for (y = 0; y < frame.height; y++) {
 		for (x = 0; x < frame.width; x++)
 			pixels[(size_t)y * frame.width + x] = (uint8_t)(x + y + cam->frame_id);
 	}
-	if (cam->gendc_max_size) {
+	if (load32(cam->registers + REG_GENDC_MODE)) {
 		size_t size;
 
 		rc = gc_gendc_encode_image(pixels, cam->gendc_max_size, &frame, &info, &size);
@@ -373,7 +405,17 @@ int main(int argc, char **argv)
 	store32(cam.registers + REG_HEIGHT, MAX_HEIGHT);
 	store32(cam.registers + REG_EXPOSURE, 0x447a0000);
 	store32(cam.registers + REG_PIXEL, GC_PFNC_MONO8);
-	update_payload(&cam);
+	store32(cam.registers + REG_GENDC_CAP, cam.gendc_max_size != 0);
+	rc = update_payload(&cam);
+	if (rc) {
+		fprintf(stderr, "Camera payload: %s\n", gc_status_string(rc));
+		free(xml);
+		return EXIT_FAILURE;
+	}
+	if (cam.gendc_max_size) {
+		options.gendc_descriptor_address = REG_BASE + REG_GENDC_DESC;
+		options.gendc_descriptor_size = (uint32_t)cam.descriptor_size;
+	}
 	capacity = cam.gendc_max_size ? cam.gendc_max_size : MAX_PIXELS;
 	pixels = malloc(2 * capacity);
 	if (!pixels) {

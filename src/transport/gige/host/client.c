@@ -21,7 +21,9 @@ static void discovery_info(struct gc_gige_device_info *info,
 	osal_ipv4_format(local.address, info->interface);
 	memcpy(info->manufacturer, data + GEV_MANUFACTURER, 32);
 	memcpy(info->model, data + GEV_MODEL, 32);
+	memcpy(info->device_version, data + GEV_DEVICE_VERSION, 32);
 	memcpy(info->serial, data + GEV_SERIAL, 16);
+	memcpy(info->user_name, data + GEV_USER_NAME, 16);
 	info->port = peer.port;
 	info->version_major = gc_be16(data + GEV_VERSION);
 	info->version_minor = gc_be16(data + GEV_VERSION + 2);

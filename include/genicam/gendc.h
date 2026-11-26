@@ -88,6 +88,10 @@ int gc_gendc_get_part(const struct gc_gendc_view *view, uint32_t component,
 /* The encoder accepts one unpacked or packed PFNC image in wire byte order. */
 int gc_gendc_encode_image(void *data, size_t capacity, const struct gc_frame *frame,
 			   const struct gc_gendc_image_info *info, size_t *size);
+/* Build a prefetch descriptor from image geometry without pixel storage. */
+int gc_gendc_encode_image_prefetch(void *data, size_t capacity,
+				    const struct gc_frame *frame,
+				    const struct gc_gendc_image_info *info, size_t *size);
 
 #ifdef __cplusplus
 }

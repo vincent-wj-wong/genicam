@@ -435,11 +435,15 @@ static int enable_gendc(struct gige_stream *stream)
 	int rc;
 
 	rc = gc_device_read_register(dev, GEV_STREAM_CAPABILITY, &capability);
+	if ((rc == GC_NOT_FOUND || rc == GC_UNSUPPORTED) &&
+	    stream->device->enable_gendc == GC_GIGE_GENDC_IF_AVAILABLE)
+		return GC_OK;
 	if (rc)
 		return rc;
 	if ((capability & (GEV_GENDC_MODE | GEV_MAX_PACKETS_SUPPORT)) !=
 	    (GEV_GENDC_MODE | GEV_MAX_PACKETS_SUPPORT))
-		return GC_UNSUPPORTED;
+		return stream->device->enable_gendc == GC_GIGE_GENDC_IF_AVAILABLE ?
+		       GC_OK : GC_UNSUPPORTED;
 	rc = gc_device_read_register(dev, GEV_STREAM_CONFIG, &config);
 	if (rc)
 		return rc;

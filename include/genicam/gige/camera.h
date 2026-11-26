@@ -17,6 +17,8 @@ struct gc_gige_camera_options {
 	void *resend_buffer;
 	size_t resend_capacity;
 	size_t gendc_max_size;	/* Channel payload cap. Zero disables GenDC. */
+	uint32_t gendc_descriptor_address;
+	uint32_t gendc_descriptor_size;
 };
 
 /* The XML, callback context, and resend workspace live until close. */
@@ -44,6 +46,9 @@ struct gc_gige_server_config {
 	void *resend_buffer;
 	size_t resend_capacity;
 	size_t gendc_max_size;
+	/* Optional read callback range for the prefetch descriptor. */
+	uint32_t gendc_descriptor_address;
+	uint32_t gendc_descriptor_size;
 };
 
 /* XML, callback context, and resend workspace live until close. */

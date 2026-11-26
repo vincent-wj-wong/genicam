@@ -18,6 +18,14 @@ struct gc_gige_device_info {
 	uint16_t port;
 	uint16_t version_major;
 	uint16_t version_minor;
+	char device_version[33];
+	char user_name[17];
+};
+
+enum gc_gige_gendc_mode {
+	GC_GIGE_GENDC_OFF,
+	GC_GIGE_GENDC_REQUIRE,
+	GC_GIGE_GENDC_IF_AVAILABLE,
 };
 
 struct gc_gige_options {
@@ -27,7 +35,7 @@ struct gc_gige_options {
 	uint16_t packet_size;
 	unsigned int timeout_ms;
 	int monitor;
-	int enable_gendc;	/* Enable GenDC when starting the stream. */
+	int enable_gendc;	/* enum gc_gige_gendc_mode */
 	int exclusive;		/* Request exclusive control. */
 };
 

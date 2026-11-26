@@ -8,6 +8,8 @@ include(CMakePackageConfigHelpers)
 option(GC_BUILD_HOST "Build the camera controller SDK" ON)
 option(GC_BUILD_CAMERA "Build the camera device SDK" ON)
 option(GC_BUILD_DEMOS "Build the demos for the enabled roles" ON)
+option(GC_BUILD_GENTL "Build the optional GenTL Producer" OFF)
+set(GC_GENTL_INCLUDE_DIR "" CACHE PATH "Directory containing EMVA GenTL 1.6 GenTL.h")
 set(GC_OSAL_SOURCE "" CACHE FILEPATH "Replacement for the built-in OSAL source")
 set(GC_OSAL_LIBRARIES "" CACHE STRING "Libraries for the replacement OSAL source")
 
@@ -33,6 +35,14 @@ else()
 	set(gc_osal_source src/osal/osal.c)
 	set(gc_platform_definitions _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
 	set(gc_platform_libraries Threads::Threads)
+endif()
+
+if(GC_BUILD_GENTL)
+	list(APPEND gc_platform_definitions GC_OSAL_MODULE_PATH)
+	if(NOT WIN32 AND NOT GC_OSAL_SOURCE)
+		list(APPEND gc_platform_definitions _GNU_SOURCE)
+		list(APPEND gc_platform_libraries ${CMAKE_DL_LIBS})
+	endif()
 endif()
 
 function(gc_warnings target)
@@ -116,6 +126,42 @@ if(GC_BUILD_CAMERA)
 			src/transport/gige/camera/server.c
 		PUBLIC genicam_common
 	)
+endif()
+
+if(GC_BUILD_GENTL)
+	if(NOT GC_BUILD_HOST)
+		message(FATAL_ERROR "GC_BUILD_GENTL requires GC_BUILD_HOST")
+	endif()
+	if(NOT EXISTS "${GC_GENTL_INCLUDE_DIR}/GenTL.h")
+		message(FATAL_ERROR "Set GC_GENTL_INCLUDE_DIR to the EMVA GenTL 1.6 header directory")
+	endif()
+	set(gc_gentl_xml "${CMAKE_CURRENT_SOURCE_DIR}/src/host/gentl/port.xml")
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gc_gentl_xml}")
+	file(READ "${gc_gentl_xml}" gc_gentl_xml_bytes HEX)
+	string(REGEX REPLACE "(..)" "0x\\1, " gc_gentl_xml_bytes "${gc_gentl_xml_bytes}")
+	file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gentl-port.inc" "${gc_gentl_xml_bytes}\n")
+	set_target_properties(genicam_common_objects genicam_host_objects
+		PROPERTIES POSITION_INDEPENDENT_CODE ON)
+	add_library(genicam-gentl SHARED
+		src/host/gentl/producer.c
+		src/host/gentl/port.c
+		src/host/gentl/stream.c)
+	set_target_properties(genicam-gentl PROPERTIES
+		PREFIX "" SUFFIX ".cti" C_VISIBILITY_PRESET hidden)
+	target_compile_definitions(genicam-gentl PRIVATE GCTLIDLL)
+	target_include_directories(genicam-gentl PRIVATE
+		src "${CMAKE_CURRENT_BINARY_DIR}")
+	target_include_directories(genicam-gentl SYSTEM PRIVATE "${GC_GENTL_INCLUDE_DIR}")
+	target_link_libraries(genicam-gentl PRIVATE genicam::host)
+	if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		target_link_options(genicam-gentl PRIVATE "-Wl,--exclude-libs,ALL")
+	elseif(MINGW)
+		target_link_options(genicam-gentl PRIVATE "-Wl,--kill-at")
+	endif()
+	gc_warnings(genicam-gentl)
+	install(TARGETS genicam-gentl
+		LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/gentl"
+		RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/gentl")
 endif()
 
 # Keep the original archive and CMake target for existing applications.

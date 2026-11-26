@@ -486,8 +486,10 @@ static int gendc_layout(struct gc_gige_server *server, const struct gc_frame *fr
 	size_t data;
 	int rc;
 
-	if (!server->gendc_max_size || !(get_reg(server, GEV_STREAM_CONFIG) & GEV_GENDC_MODE))
+	if (!server->gendc_max_size)
 		return GC_UNSUPPORTED;
+	if (!(get_reg(server, GEV_STREAM_CONFIG) & GEV_GENDC_MODE))
+		return GC_STOPPED;
 	if (frame->size > server->gendc_max_size)
 		return GC_INVALID;
 	rc = gc_gendc_open(frame->data, frame->size, &view);
@@ -583,6 +585,18 @@ int gc_gige_server_send(struct gc_gige_server *server, const struct gc_frame *fr
 	return GC_OK;
 }
 
+static int valid_prefetch(const struct gc_gige_server_config *config)
+{
+	uint32_t address = config->gendc_descriptor_address;
+	uint32_t size = config->gendc_descriptor_size;
+
+	if (!address && !size)
+		return 1;
+	return config->read && address >= SERVER_BOOTSTRAP && !(address % 4) &&
+	       size && !(size % 4) && size <= config->gendc_max_size &&
+	       (uint64_t)address + size <= SERVER_XML_ADDRESS;
+}
+
 int gc_gige_server_open(const struct gc_gige_server_config *config,
 			struct gc_gige_server **result)
 {
@@ -595,6 +609,7 @@ int gc_gige_server_open(const struct gc_gige_server_config *config,
 	if (!config || !result || !config->address || !config->xml ||
 	    !config->xml_size || config->xml_size > GC_MAX_XML_SIZE ||
 	    config->gendc_max_size > GC_GIGE_GENDC_MAX_SIZE ||
+	    !valid_prefetch(config) ||
 	    (!config->resend_buffer && config->resend_capacity))
 		return GC_INVALID;
 	*result = NULL;
@@ -657,6 +672,10 @@ int gc_gige_server_open(const struct gc_gige_server_config *config,
 		set_reg(server, GEV_STREAM_CAPABILITY, GEV_GENDC_MODE | GEV_MAX_PACKETS_SUPPORT);
 		set_reg(server, GEV_STREAM_MAX_BLOCK_LO, (uint32_t)server->gendc_max_size);
 		set_reg(server, GEV_STREAM_EXTENDED, SERVER_STREAM_EXTENDED);
+		gc_put_be32(server->stream_registers + GEV_GENDC_DESC_ADDRESS,
+			    config->gendc_descriptor_address);
+		gc_put_be32(server->stream_registers + GEV_GENDC_DESC_SIZE,
+			    config->gendc_descriptor_size);
 		gc_put_be32(server->stream_registers + GEV_GENDC_FLOW_ADDRESS, SERVER_FLOW_TABLE);
 		gc_put_be32(server->stream_registers + GEV_GENDC_FLOW_SIZE, FLOW_TABLE_SIZE);
 		set_max_packets(server, GEV_DEFAULT_PACKET);

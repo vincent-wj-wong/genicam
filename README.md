@@ -40,12 +40,27 @@ To exercise GenDC over GVSP, enable it in both demos.
 ./build/genicam-control --gendc 127.0.0.1 3956 10 capture-gendc.pgm
 ```
 
+The server flag exposes GenDC support. The controller selects
+`GenDCStreamingMode=On` for capture and restores the previous mode on exit.
+The camera publishes the standard mode, status, descriptor, and flow table
+in its editable XML.
+
+```sh
+./build/genicam-control --get 127.0.0.1 GenDCDescriptor
+./build/genicam-control --get 127.0.0.1 GenDCFlowMappingTable
+```
+
 Set `gc_gige_camera_options.gendc_max_size` to advertise the GenDC
 capability and the maximum channel payload. Set `gc_gige_options.enable_gendc`
 to enable the capability before starting reception. Submit a final GenDC
 container using `GC_PAYLOAD_GENDC` and a transmit buffer that stays valid
 until the completion callback. Allocate receive buffers for the device's
 maximum payload and use `gc_gendc_open()` on the received frames.
+Use `gc_gendc_encode_image_prefetch()` to build a descriptor from image
+geometry. To publish it, set the GigE descriptor address and size and
+serve the bytes through the camera's register read callback. Keep the
+descriptor fixed while streaming. Use `gc_feature_get_register()` to
+read byte-array features from a node map.
 
 ### Camera XML and parameter reads
 
@@ -99,6 +114,27 @@ application or replace `camera` with `host` for a Host application.
 Existing applications can still link `genicam::genicam` or `libgenicam.a`.
 Set `GC_BUILD_DEMOS=OFF` and `BUILD_TESTING=OFF` for a library-only build.
 
+### GenTL Producer
+
+Extract the [EMVA GenTL 1.6 header](https://www.emva.org/wp-content/uploads/GenTL_v1_6.zip)
+and configure the optional Producer.
+
+```sh
+cmake -S . -B build-gentl -DGC_BUILD_GENTL=ON \
+  -DGC_GENTL_INCLUDE_DIR=/path/to/gentl-header
+cmake --build build-gentl
+ctest --test-dir build-gentl --output-on-failure
+```
+
+Load `build-gentl/genicam-gentl.cti` in a GenTL Consumer, or put its
+directory in `GENICAM_GENTL64_PATH` for a 64-bit Consumer that uses
+automatic discovery. The Producer uses the Host SDK for GigE discovery,
+remote XML and port access, and one stream. It delivers images and linear
+GenDC containers into contiguous buffers, with metadata and new-buffer events.
+The Producer exposes minimal local module XML and supports the GenTL 1.6 C
+ABI for this profile. Full GenTL SFNC local features, composite buffers, and
+per-flow buffer segments require additional implementation.
+
 ## Public interfaces
 
 | Header | Purpose |
@@ -108,7 +144,7 @@ Set `GC_BUILD_DEMOS=OFF` and `BUILD_TESTING=OFF` for a library-only build.
 | `frame.h`, `status.h` | Shared frame layout and SDK status codes |
 | `sfnc.h` | Names for common standardized features |
 | `pfnc.h` | Lookup and row-size calculation for supported pixel formats |
-| `gendc.h` | GenDC container views and single-image container encoding |
+| `gendc.h` | GenDC container views, image containers, and prefetch encoding |
 | `genicam.h`, `gige.h` | Compatibility includes for existing applications |
 
 The [Host demo](demo/host/control.c) opens a device, loads its node map,
@@ -142,7 +178,7 @@ before the service task checks the queue again.
   detection, and bounded resend requests. The Camera uses classic IDs and
   may keep its last frame in application storage for resend.
 - GenApi 2.1.1 subset, tested with schema 1.1. Supports XML and ZIP descriptions, integer and masked
-  registers, float and string registers, integer and float features, booleans,
+  registers, float and string registers, byte-array reads, integer and float features, booleans,
   enumerations, commands, access predicates, and a subset of Converter and
   SwissKnife formulas. Formula operators cover arithmetic, bitwise operations,
   shifts, and parentheses. Integer formulas are bounded to the exact integer
@@ -152,12 +188,13 @@ before the service task checks the queue again.
 - GenDC 1.2 for final linear containers in memory and over GVSP/UDP,
   using GigE Vision 3.0.00 sections 25.4 and 36.62–36.70 as reference.
   The opt-in camera profile advertises version 2.2 and transmits a
-  single flow with a final descriptor and optional retransmissions.
+  single flow with a final descriptor and optional retransmissions. Its demo
+  exposes the GenDC features from SFNC 2.8 section 27.2.
   The host assembles data by absolute offset, handles mixed packets, and
   uses the final descriptor even if a preliminary one was transmitted.
   The SDK limits UDP GenDC containers to 64 MiB.
-- The GenTL Producer, USB3 Vision, Chapter 37 GenDC features, Chunk/Multipart,
-  device events, and GVRSP/RDMA remain future work.
+- USB3 Vision, GVSP Chunk/Multipart, device events, and GVRSP/RDMA remain
+  future work.
 
 The sources identify their protocol and version. Refer to the
 [EMVA GenICam documents](https://www.emva.org/standards-technology/genicam/genicam-downloads/)
@@ -180,3 +217,5 @@ Tests cover local camera and host integration, compressed XML and feature
 access, control contention, pending acknowledgements, frame assembly and
 resend, buffer ownership and shutdown, and GenDC encoding, parsing,
 capability negotiation, out-of-order packets, and extended-ID resend.
+With the optional Producer enabled, Linux tests also cover CTI discovery,
+exclusive control, XML retrieval, buffer ownership, and acquisition events.

@@ -113,6 +113,7 @@ static int capture(struct gc_gige_options *options, unsigned int frames,
 	const char *exposure_name = GC_SFNC_EXPOSURE_TIME;
 	const char *format;
 	char pixel[32];
+	char previous_mode[32];
 	double exposure;
 	int64_t payload;
 	size_t count;
@@ -120,6 +121,7 @@ static int capture(struct gc_gige_options *options, unsigned int frames,
 	int rc;
 	int cleanup_rc;
 	int acquiring = 0;
+	int restore_mode = 0;
 
 	rc = discover(options, devices, MAX_DEVICES, &count);
 	if (rc)
@@ -131,6 +133,16 @@ static int capture(struct gc_gige_options *options, unsigned int frames,
 	rc = gc_nodemap_open(device, &map);
 	if (rc)
 		goto out;
+	if (options->enable_gendc) {
+		rc = gc_feature_get_string(map, GC_SFNC_GENDC_STREAMING_MODE,
+					    previous_mode, sizeof(previous_mode));
+		if (!rc && strcmp(previous_mode, "On")) {
+			rc = gc_feature_set_string(map, GC_SFNC_GENDC_STREAMING_MODE, "On");
+			restore_mode = !rc;
+		}
+		if (rc && rc != GC_NOT_FOUND)
+			goto out;
+	}
 
 	rc = gc_feature_set_float(map, exposure_name, 2000.0);
 	if (rc == GC_NOT_FOUND) {
@@ -210,6 +222,11 @@ out:
 		if (!rc)
 			rc = cleanup_rc;
 	}
+	if (restore_mode) {
+		cleanup_rc = gc_feature_set_string(map, GC_SFNC_GENDC_STREAMING_MODE, previous_mode);
+		if (!rc)
+			rc = cleanup_rc;
+	}
 	gc_stream_queue_close(queue);
 	gc_stream_close(stream);
 	free(frame.data);
@@ -234,6 +251,8 @@ static int print_feature(struct gc_nodemap *map, const char *name)
 	char text[4097];
 	int64_t integer;
 	double decimal;
+	size_t size;
+	size_t i;
 	int rc;
 
 	rc = gc_feature_get_type(map, name, &type);
@@ -261,6 +280,16 @@ static int print_feature(struct gc_nodemap *map, const char *name)
 		if (!rc)
 			printf("%s = %s\n", name, text);
 		return rc;
+	case GC_FEATURE_REGISTER:
+		size = sizeof(text);
+		rc = gc_feature_get_register(map, name, text, &size);
+		if (!rc) {
+			printf("%s (%zu bytes) =", name, size);
+			for (i = 0; i < size; i++)
+				printf(" %02x", (unsigned int)(unsigned char)text[i]);
+			printf("\n");
+		}
+		return rc;
 	default:
 		return GC_UNSUPPORTED;
 	}
@@ -275,6 +304,7 @@ static void list_features(struct gc_nodemap *map)
 		[GC_FEATURE_ENUMERATION] = "enumeration",
 		[GC_FEATURE_STRING] = "string",
 		[GC_FEATURE_COMMAND] = "command",
+		[GC_FEATURE_REGISTER] = "register",
 	};
 	enum gc_feature_type type;
 	const char *name;
@@ -342,7 +372,7 @@ int main(int argc, char **argv)
 		rc = inspect(&options, feature);
 	} else {
 		if (argc > first && !strcmp(argv[first], "--gendc")) {
-			options.enable_gendc = 1;
+			options.enable_gendc = GC_GIGE_GENDC_REQUIRE;
 			first++;
 		}
 		if (argc > first + 4)

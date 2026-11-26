@@ -20,6 +20,7 @@ enum gc_feature_type {
 	GC_FEATURE_ENUMERATION,
 	GC_FEATURE_STRING,
 	GC_FEATURE_COMMAND,
+	GC_FEATURE_REGISTER,
 };
 
 struct gc_stream_stats {
@@ -83,6 +84,9 @@ int gc_feature_get_string(struct gc_nodemap *map, const char *name, char *value,
 			  size_t capacity);
 int gc_feature_set_string(struct gc_nodemap *map, const char *name,
 			  const char *value);
+/* A NULL buffer queries the byte length. */
+int gc_feature_get_register(struct gc_nodemap *map, const char *name, void *data,
+			     size_t *size);
 int gc_feature_execute(struct gc_nodemap *map, const char *name);
 size_t gc_nodemap_count(const struct gc_nodemap *map);
 const char *gc_nodemap_name(const struct gc_nodemap *map, size_t index);

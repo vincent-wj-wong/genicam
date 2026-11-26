@@ -19,6 +19,10 @@
     <pFeature>AcquisitionStart</pFeature>
     <pFeature>AcquisitionStop</pFeature>
     <pFeature>DeviceUserID</pFeature>
+    <pFeature>GenDCStreamingMode</pFeature>
+    <pFeature>GenDCStreamingStatus</pFeature>
+    <pFeature>GenDCDescriptor</pFeature>
+    <pFeature>GenDCFlowMappingTable</pFeature>
   </Category>
   <Integer Name="Width">
     <pValue>WidthReg</pValue>
@@ -75,6 +79,33 @@
   <Integer Name="PayloadSize">
     <pValue>PayloadReg</pValue>
   </Integer>
+  <Enumeration Name="GenDCStreamingMode">
+    <pIsImplemented>GenDCCapabilityReg</pIsImplemented>
+    <EnumEntry Name="Off"><Value>0</Value></EnumEntry>
+    <EnumEntry Name="On"><Value>1</Value></EnumEntry>
+    <pValue>GenDCModeReg</pValue>
+  </Enumeration>
+  <Enumeration Name="GenDCStreamingStatus">
+    <pIsImplemented>GenDCCapabilityReg</pIsImplemented>
+    <ImposedAccessMode>RO</ImposedAccessMode>
+    <EnumEntry Name="Off"><Value>0</Value></EnumEntry>
+    <EnumEntry Name="On"><Value>1</Value></EnumEntry>
+    <pValue>GenDCModeReg</pValue>
+  </Enumeration>
+  <Register Name="GenDCDescriptor">
+    <pIsImplemented>GenDCCapabilityReg</pIsImplemented>
+    <pAddress>GenDCDescriptorAddress</pAddress>
+    <pLength>GenDCDescriptorSize</pLength>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+  </Register>
+  <Register Name="GenDCFlowMappingTable">
+    <pIsImplemented>GenDCCapabilityReg</pIsImplemented>
+    <pAddress>GenDCFlowAddress</pAddress>
+    <pLength>GenDCFlowSize</pLength>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+  </Register>
   <StringReg Name="DeviceUserID">
     <Address>0x1001c</Address>
     <Length>32</Length>
@@ -148,6 +179,58 @@
     <Address>0x10044</Address>
     <Length>4</Length>
     <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+  <IntReg Name="GenDCModeReg">
+    <Address>0x10048</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>Device</pPort>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+  <IntReg Name="GenDCCapabilityReg">
+    <Address>0x1004c</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+  <IntReg Name="StreamExtendedAddress">
+    <Address>0x0d3c</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+  <IntReg Name="GenDCDescriptorAddress">
+    <pAddress>StreamExtendedAddress</pAddress>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+  <IntReg Name="GenDCDescriptorSize">
+    <Address>4</Address>
+    <pAddress>StreamExtendedAddress</pAddress>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+  <IntReg Name="GenDCFlowAddress">
+    <Address>8</Address>
+    <pAddress>StreamExtendedAddress</pAddress>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>Device</pPort>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+  <IntReg Name="GenDCFlowSize">
+    <Address>12</Address>
+    <pAddress>StreamExtendedAddress</pAddress>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
     <pPort>Device</pPort>
     <Endianess>BigEndian</Endianess>
   </IntReg>

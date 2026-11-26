@@ -39,6 +39,7 @@ static const char *const type_names[] = {
 	[NODE_FLOAT_REG] = "FloatReg",
 	[NODE_STRING] = "String",
 	[NODE_STRING_REG] = "StringReg",
+	[NODE_REGISTER] = "Register",
 	[NODE_CONVERTER] = "Converter",
 	[NODE_INT_CONVERTER] = "IntConverter",
 	[NODE_SWISS_KNIFE] = "SwissKnife",
@@ -390,6 +391,9 @@ int gc_feature_get_type(struct gc_nodemap *map, const char *name,
 		return GC_OK;
 	case NODE_COMMAND:
 		*type = GC_FEATURE_COMMAND;
+		return GC_OK;
+	case NODE_REGISTER:
+		*type = GC_FEATURE_REGISTER;
 		return GC_OK;
 	default:
 		return GC_UNSUPPORTED;
