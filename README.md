@@ -354,7 +354,11 @@ Event consumers sleep until data, cancellation, or the requested timeout.
   shifts, and parentheses. Integer formulas are bounded to the exact integer
   range used by the evaluator. The node map reads current device values on
   demand.
-- SFNC 2.8 feature names and a PFNC 2.5 subset for Mono, Bayer, RGB, and BGR.
+- The PFNC catalog includes the 288 values in the May 2026 EMVA list and
+  exposes format lookup and packed, planar, and subsampled image layouts.
+- The SFNC 2.8 and GenTL SFNC 1.2 catalogs expose standard names, types,
+  access modes, units, and enumeration symbols. The camera XML supplies
+  each device's actual features, registers, and availability predicates.
 - GenDC 1.2 for final linear containers in memory and over GVSP/UDP,
   using GigE Vision 3.0.00 sections 25.4 and 36.62–36.70 as reference.
   The opt-in camera profile advertises version 2.2 and transmits a

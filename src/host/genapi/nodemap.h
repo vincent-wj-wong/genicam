@@ -25,6 +25,8 @@ enum node_type {
 	NODE_INT_CONVERTER,
 	NODE_SWISS_KNIFE,
 	NODE_INT_SWISS_KNIFE,
+	NODE_PORT,
+	NODE_STRUCT_REG,
 };
 
 enum property_key {
@@ -35,6 +37,15 @@ enum property_key {
 	PROP_PADDRESS,
 	PROP_PORT,
 	PROP_INDEX,
+	PROP_DYNAMIC_INDEX,
+	PROP_VALUE_INDEXED,
+	PROP_PVALUE_INDEXED,
+	PROP_VALUE_DEFAULT,
+	PROP_PVALUE_DEFAULT,
+	PROP_CHUNK_ID,
+	PROP_PCHUNK_ID,
+	PROP_SWAP_ENDIAN,
+	PROP_EVENT_ID,
 	PROP_LENGTH,
 	PROP_PLENGTH,
 	PROP_ACCESS,
@@ -73,6 +84,11 @@ struct property {
 	enum property_key key;
 	char *name;
 	char *value;
+	union {
+		int64_t integer;
+		double real;
+	} variable;
+	int value_set;
 };
 
 struct node {
@@ -91,6 +107,7 @@ struct gc_nodemap {
 	size_t name_count;
 	size_t count;
 	size_t capacity;
+	const char *default_port;
 	int skip_bounds;
 };
 

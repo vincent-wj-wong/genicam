@@ -8,6 +8,7 @@ struct gc_camera_ops {
 	void (*wake)(void *context);
 	int (*send)(void *context, const struct gc_frame *frame);
 	void (*close)(void *context);
+	int (*image_layout)(struct gc_frame *frame, size_t *size);
 };
 
 int gc_camera_create(const struct gc_camera_ops *ops, void *context,

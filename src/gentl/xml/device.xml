@@ -18,6 +18,7 @@
     <pFeature>DeviceType</pFeature>
     <pFeature>DeviceAccessStatus</pFeature>
     <pFeature>DeviceID</pFeature>
+    <pFeature>DeviceDisplayName</pFeature>
     <pFeature>DeviceVendorName</pFeature>
     <pFeature>DeviceModelName</pFeature>
     <pFeature>DeviceSerialNumber</pFeature>
@@ -291,6 +292,13 @@
     <AccessMode>RO</AccessMode>
     <pPort>DevicePort</pPort>
     <Cachable>NoCache</Cachable>
+  </StringReg>
+
+  <StringReg Name="DeviceDisplayName" NameSpace="Standard">
+    <Address>0x37000</Address>
+    <Length>260</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>DevicePort</pPort>
   </StringReg>
 
   <Port Name="DevicePort"/>

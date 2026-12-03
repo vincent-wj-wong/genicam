@@ -147,18 +147,72 @@ static int check_access(struct gc_nodemap *map, const struct node *node,
 	return GC_OK;
 }
 
+static uint64_t magnitude(int64_t value)
+{
+	return value < 0 ? (uint64_t)(-(value + 1)) + 1 : (uint64_t)value;
+}
+
+static int add_index_address(struct gc_nodemap *map, const struct property *property,
+			     unsigned int depth, int64_t length, uint64_t *address)
+{
+	int64_t offset = length;
+	int64_t index;
+	uint64_t delta;
+	uint64_t step;
+	int rc;
+
+	rc = read_int(map, gc_node_find(map, property->value), depth + 1, &index);
+	if (rc)
+		return rc;
+	if (property->key == PROP_DYNAMIC_INDEX)
+		rc = read_int(map, gc_node_find(map, property->name), depth + 1, &offset);
+	else if (property->name)
+		rc = parse_int(property->name, &offset);
+	if (rc)
+		return rc;
+	delta = magnitude(index);
+	step = magnitude(offset);
+	if (step && delta > UINT64_MAX / step)
+		return GC_PROTOCOL;
+	delta *= step;
+	if ((index < 0) != (offset < 0)) {
+		if (delta > *address)
+			return GC_PROTOCOL;
+		*address -= delta;
+	} else {
+		if (delta > UINT64_MAX - *address)
+			return GC_PROTOCOL;
+		*address += delta;
+	}
+	return GC_OK;
+}
+
 static int get_reg_info(struct gc_nodemap *map, const struct node *node,
 			unsigned int depth, struct reg_info *info)
 {
 	const char *endian = gc_node_property(node, PROP_ENDIAN);
 	const char *port = gc_node_property(node, PROP_PORT);
+	const struct node *port_node;
+	const char *swap;
 	uint64_t address = 0;
+	int have_address = 0;
 	int64_t value;
 	size_t i;
 	int rc;
 
-	if (gc_node_property(node, PROP_INDEX) || (port && strcmp(port, "Device")))
-		return GC_UNSUPPORTED;
+	if (port) {
+		if (strcmp(port, "Device") && (!map->default_port || strcmp(port, map->default_port)))
+			return GC_UNSUPPORTED;
+		port_node = gc_node_find(map, port);
+		if (port_node && port_node->type == NODE_PORT) {
+			swap = gc_node_property(port_node, PROP_SWAP_ENDIAN);
+			if (gc_node_property(port_node, PROP_CHUNK_ID) ||
+			    gc_node_property(port_node, PROP_PCHUNK_ID) ||
+			    gc_node_property(port_node, PROP_EVENT_ID) ||
+			    (swap && strcmp(swap, "No")))
+				return GC_UNSUPPORTED;
+		}
+	}
 	for (i = 0; i < node->count; i++) {
 		const struct property *property = &node->properties[i];
 
@@ -174,15 +228,25 @@ static int get_reg_info(struct gc_nodemap *map, const struct node *node,
 		if (value < 0 || (uint64_t)value > UINT64_MAX - address)
 			return GC_PROTOCOL;
 		address += (uint64_t)value;
+		have_address = 1;
 	}
-	if (!gc_node_property(node, PROP_ADDRESS) &&
-	    !gc_node_property(node, PROP_PADDRESS))
-		return GC_PROTOCOL;
 	rc = integer_property(map, node, PROP_LENGTH, PROP_PLENGTH, depth, &value);
 	if (rc)
 		return rc;
 	if (value < 1 || (uint64_t)value > SIZE_MAX ||
 	    (node->type != NODE_REGISTER && value > STRING_LIMIT))
+		return GC_PROTOCOL;
+	for (i = 0; i < node->count; i++) {
+		const struct property *property = &node->properties[i];
+
+		if (property->key == PROP_INDEX || property->key == PROP_DYNAMIC_INDEX) {
+			rc = add_index_address(map, property, depth, value, &address);
+			if (rc)
+				return rc;
+			have_address = 1;
+		}
+	}
+	if (!have_address)
 		return GC_PROTOCOL;
 	info->address = address;
 	info->length = (size_t)value;
@@ -445,10 +509,65 @@ static int write_formula(struct gc_nodemap *map, struct node *node,
 	return write_int(map, target, depth + 1, (int64_t)result);
 }
 
+static struct property *find_property(struct node *node, enum property_key key)
+{
+	size_t i;
+
+	for (i = 0; i < node->count; i++) {
+		if (node->properties[i].key == key)
+			return &node->properties[i];
+	}
+	return NULL;
+}
+
+static int number_property(struct gc_nodemap *map, struct node *node, unsigned int depth,
+			    struct property **value)
+{
+	struct property *selector = find_property(node, PROP_INDEX);
+	struct property *entry;
+	int64_t index;
+	int64_t entry_index;
+	size_t i;
+	int rc;
+
+	if (!selector) {
+		*value = find_property(node, PROP_PVALUE);
+		if (!*value)
+			*value = find_property(node, PROP_VALUE);
+		return *value ? GC_OK : GC_NOT_FOUND;
+	}
+	rc = read_int(map, gc_node_find(map, selector->value), depth + 1, &index);
+	if (rc)
+		return rc;
+	for (i = 0; i < node->count; i++) {
+		entry = &node->properties[i];
+		if (entry->key != PROP_VALUE_INDEXED && entry->key != PROP_PVALUE_INDEXED)
+			continue;
+		rc = parse_int(entry->name, &entry_index);
+		if (rc)
+			return rc;
+		if (entry_index == index) {
+			*value = entry;
+			return GC_OK;
+		}
+	}
+	*value = find_property(node, PROP_PVALUE_DEFAULT);
+	if (!*value)
+		*value = find_property(node, PROP_VALUE_DEFAULT);
+	return *value ? GC_OK : GC_PROTOCOL;
+}
+
+static int property_reference(const struct property *property)
+{
+	return property->key == PROP_PVALUE || property->key == PROP_PVALUE_INDEXED ||
+	       property->key == PROP_PVALUE_DEFAULT;
+}
+
 static int read_int(struct gc_nodemap *map, struct node *node, unsigned int depth,
 		    int64_t *value)
 {
 	const char *literal;
+	struct property *property;
 	double result;
 	int64_t on;
 	int64_t off;
@@ -468,6 +587,15 @@ static int read_int(struct gc_nodemap *map, struct node *node, unsigned int dept
 			*value = (int64_t)result;
 		return rc;
 	case NODE_INTEGER:
+		rc = number_property(map, node, depth, &property);
+		if (rc)
+			return rc;
+		if (property_reference(property))
+			return read_int(map, gc_node_find(map, property->value), depth + 1, value);
+		if (!property->value_set)
+			return parse_int(property->value, value);
+		*value = property->variable.integer;
+		return GC_OK;
 	case NODE_ENUM:
 	case NODE_ENTRY:
 		return integer_property(map, node, PROP_VALUE, PROP_PVALUE, depth,
@@ -571,6 +699,7 @@ static int write_int(struct gc_nodemap *map, struct node *node, unsigned int dep
 		     int64_t value)
 {
 	const char *name;
+	struct property *property;
 	int rc;
 
 	rc = check_access(map, node, depth, 1);
@@ -586,9 +715,16 @@ static int write_int(struct gc_nodemap *map, struct node *node, unsigned int dep
 		return write_formula(map, node, depth, (double)value);
 	case NODE_INTEGER:
 		rc = map->skip_bounds ? GC_OK : check_int_bounds(map, node, depth, value);
+		if (!rc)
+			rc = number_property(map, node, depth, &property);
 		if (rc)
 			return rc;
-		break;
+		if (property_reference(property))
+			return write_int(map, gc_node_find(map, property->value), depth + 1,
+					 value);
+		property->variable.integer = value;
+		property->value_set = 1;
+		return GC_OK;
 	case NODE_ENUM:
 		if (!find_enum(map, node, NULL, value, depth))
 			return GC_INVALID;
@@ -612,8 +748,8 @@ static int read_float(struct gc_nodemap *map, struct node *node, unsigned int de
 		      double *value)
 {
 	struct reg_info info;
+	struct property *property;
 	uint8_t data[8];
-	const char *name;
 	uint64_t raw;
 	uint32_t single;
 	float number;
@@ -625,10 +761,15 @@ static int read_float(struct gc_nodemap *map, struct node *node, unsigned int de
 	if (node->type == NODE_CONVERTER || node->type == NODE_SWISS_KNIFE)
 		return read_formula(map, node, depth, value);
 	if (node->type == NODE_FLOAT) {
-		name = gc_node_property(node, PROP_PVALUE);
-		if (name)
-			return read_float(map, gc_node_find(map, name), depth + 1, value);
-		return parse_double(gc_node_property(node, PROP_VALUE), value);
+		rc = number_property(map, node, depth, &property);
+		if (rc)
+			return rc;
+		if (property_reference(property))
+			return read_float(map, gc_node_find(map, property->value), depth + 1, value);
+		if (!property->value_set)
+			return parse_double(property->value, value);
+		*value = property->variable.real;
+		return GC_OK;
 	}
 	if (node->type != NODE_FLOAT_REG)
 		return GC_UNSUPPORTED;
@@ -682,8 +823,8 @@ static int write_float(struct gc_nodemap *map, struct node *node,
 		       unsigned int depth, double value)
 {
 	struct reg_info info;
+	struct property *property;
 	uint8_t data[8];
-	const char *name;
 	uint64_t raw;
 	uint32_t single;
 	float number;
@@ -696,11 +837,15 @@ static int write_float(struct gc_nodemap *map, struct node *node,
 		return write_formula(map, node, depth, value);
 	if (node->type == NODE_FLOAT) {
 		rc = map->skip_bounds ? GC_OK : check_float_bounds(map, node, depth, value);
+		if (!rc)
+			rc = number_property(map, node, depth, &property);
 		if (rc)
 			return rc;
-		name = gc_node_property(node, PROP_PVALUE);
-		return name ? write_float(map, gc_node_find(map, name), depth + 1,
-					  value) : GC_ACCESS;
+		if (property_reference(property))
+			return write_float(map, gc_node_find(map, property->value), depth + 1, value);
+		property->variable.real = value;
+		property->value_set = 1;
+		return GC_OK;
 	}
 	if (node->type != NODE_FLOAT_REG)
 		return GC_UNSUPPORTED;

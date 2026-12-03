@@ -409,7 +409,20 @@ static void test_stream(struct gc_device *device, struct gc_nodemap *map,
 	CHECK(gc_stream_receive(stream, &frame, 100) == GC_OK);
 	CHECK(frame.block_id == 4 && frame.size == sizeof(spare));
 
+	/* With zero X padding, GVSP groups bits across row boundaries. */
+	gc_put_be32(leader + 12, GC_PFNC_MONO1P);
+	gc_put_be32(leader + 16, 5);
+	gc_put_be32(leader + 20, 3);
+	gc_put_be32(trailer + 4, 3);
+	send_gvsp(socket, peer, 5, 0, GVSP_LEADER, 0, leader, sizeof(leader));
+	send_gvsp(socket, peer, 5, 1, GVSP_DATA, 0, sensor->image, 2);
+	send_gvsp(socket, peer, 5, 2, GVSP_TRAILER, 0, trailer, sizeof(trailer));
+	CHECK(gc_stream_receive(stream, &frame, 100) == GC_OK);
+	CHECK(frame.block_id == 5 && frame.pixel_format == GC_PFNC_MONO1P &&
+	      frame.size == 2 && !frame.stride && !memcmp(frame.data, sensor->image, 2));
+
 	frame.data = bytes;
+	gc_put_be32(leader + 12, GC_PFNC_MONO8);
 	gc_put_be32(leader + 16, 64);
 	gc_put_be32(leader + 20, 32);
 	send_gvsp(socket, peer, 3, 0, GVSP_LEADER, 0, leader, sizeof(leader));

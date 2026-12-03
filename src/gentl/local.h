@@ -64,6 +64,7 @@ enum tl_local_register {
 	TL_REG_STREAM_PAYLOAD = 52,
 	TL_REG_STREAM_GRABBING = 53,
 	TL_REG_STREAM_ALIGNMENT = 54,
+	TL_REG_DEV_DISPLAY = 55,
 };
 
 GC_ERROR tl_local_read(void *handle, uint64_t address, void *data, size_t size);

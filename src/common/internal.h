@@ -9,6 +9,7 @@
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
 
 int gc_image_layout(struct gc_frame *frame, size_t *size);
+int gc_gvsp_image_layout(struct gc_frame *frame, size_t *size);
 
 static inline uint16_t gc_le16(const uint8_t *p)
 {

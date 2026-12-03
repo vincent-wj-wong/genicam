@@ -31,6 +31,7 @@ static const struct gc_camera_ops ops = {
 	.wake = wake_server,
 	.send = send_frame,
 	.close = close_server,
+	.image_layout = gc_gvsp_image_layout,
 };
 
 int gc_gige_camera_open(const struct gc_camera_config *config,

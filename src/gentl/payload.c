@@ -1,6 +1,18 @@
 /* GenICam GenTL 1.6 sections 5.4-5.5, Chunk and Multipart queries. */
 #include "stream.h"
 
+#include <genicam/pfnc.h>
+
+uint64_t tl_pixel_namespace(uint32_t code)
+{
+	const struct gc_pfnc_format *format = gc_pfnc_find(code);
+
+	if (!code)
+		return PIXELFORMAT_NAMESPACE_UNKNOWN;
+	return format && format->code_namespace == GC_PFNC_NAMESPACE_GVSP ?
+	       PIXELFORMAT_NAMESPACE_GEV : PIXELFORMAT_NAMESPACE_PFNC_32BIT;
+}
+
 GC_API DSGetBufferChunkData(DS_HANDLE handle, BUFFER_HANDLE buffer_handle,
 			     SINGLE_CHUNK_DATA *entries, size_t *count)
 {
@@ -118,7 +130,7 @@ static GC_ERROR part_info(const struct tl_buffer *buffer, uint32_t index,
 	case BUFFER_PART_INFO_DATA_FORMAT:
 		return TL_NUM(UINT64, uint64_t, part->format);
 	case BUFFER_PART_INFO_DATA_FORMAT_NAMESPACE:
-		return TL_NUM(UINT64, uint64_t, image ? PIXELFORMAT_NAMESPACE_PFNC_32BIT :
+		return TL_NUM(UINT64, uint64_t, image ? tl_pixel_namespace(part->format) :
 						      PIXELFORMAT_NAMESPACE_UNKNOWN);
 	case BUFFER_PART_INFO_WIDTH:
 		return TL_NUM(SIZET, size_t, part->width);

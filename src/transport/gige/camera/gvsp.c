@@ -101,7 +101,7 @@ int gc_gige_server_send(struct gc_gige_server *server, const struct gc_frame *fr
 		if (rc)
 			return rc;
 	} else if (image.payload_type == GC_PAYLOAD_IMAGE) {
-		rc = gc_image_layout(&image, &total);
+		rc = gc_gvsp_image_layout(&image, &total);
 		if (rc)
 			return rc;
 		if (total != image.size)

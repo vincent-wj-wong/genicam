@@ -442,7 +442,7 @@ static GC_ERROR buffer_info(const struct tl_stream *stream, const struct tl_buff
 	case BUFFER_INFO_PIXELFORMAT:
 		return TL_NUM(UINT64, uint64_t, frame->pixel_format);
 	case BUFFER_INFO_PIXELFORMAT_NAMESPACE:
-		return TL_NUM(UINT64, uint64_t, PIXELFORMAT_NAMESPACE_PFNC_32BIT);
+		return TL_NUM(UINT64, uint64_t, tl_pixel_namespace(frame->pixel_format));
 	case BUFFER_INFO_PIXEL_ENDIANNESS:
 		return TL_NUM(INT32, int32_t, PIXELENDIANNESS_UNKNOWN);
 	case BUFFER_INFO_IS_COMPOSITE:

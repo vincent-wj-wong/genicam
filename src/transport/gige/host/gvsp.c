@@ -114,7 +114,7 @@ static int frame_leader(struct gige_stream *stream, struct assembly *assembly,
 		rc = gvsp_read_image_leader(packet, &assembly->frame);
 		if (rc)
 			return rc;
-		rc = gc_image_layout(&assembly->frame, &expected);
+		rc = gc_gvsp_image_layout(&assembly->frame, &expected);
 		if (rc && rc != GC_UNSUPPORTED)
 			return rc;
 		if (expected > frame->capacity)
@@ -308,7 +308,7 @@ static int frame_all_in(struct gige_stream *stream, const struct gvsp_packet *pa
 		rc = gvsp_read_image_leader(packet, &image);
 		if (rc)
 			return rc;
-		rc = gc_image_layout(&image, &expected);
+	rc = gc_gvsp_image_layout(&image, &expected);
 		if (rc && rc != GC_UNSUPPORTED)
 			return rc;
 	}

@@ -55,7 +55,7 @@ struct gc_frame {
 	uint64_t block_id;
 	uint64_t timestamp;
 	uint64_t timestamp_hz;	/* Zero if the device clock rate is unknown. */
-	size_t stride;
+	size_t stride;		/* First plane, or zero for continuous packing. */
 	uint32_t pixel_format;
 	uint32_t width;
 	uint32_t height;

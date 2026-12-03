@@ -103,16 +103,16 @@ static int read_component(const struct gc_gendc_view *view, uint32_t index,
 
 static int check_image_size(const struct gc_gendc_part *part)
 {
-	size_t row;
+	struct gc_pfnc_layout layout;
+	enum gc_pfnc_packing packing = part->x_padding ? GC_PFNC_LINE_PADDING :
+							 GC_PFNC_IMAGE_PADDING;
 	int rc;
 
-	rc = gc_pfnc_row_size(part->format, part->width, &row);
+	rc = gc_pfnc_get_layout(part->format, part->width, part->height, packing,
+				part->x_padding, part->y_padding, &layout);
 	if (rc == GC_UNSUPPORTED)
 		return GC_OK;
-	if (rc || row > SIZE_MAX - part->x_padding || part->size < part->y_padding)
-		return GC_PROTOCOL;
-	row += part->x_padding;
-	return part->height <= (part->size - part->y_padding) / row ? GC_OK : GC_PROTOCOL;
+	return rc || layout.size > part->size ? GC_PROTOCOL : GC_OK;
 }
 
 static int read_part(const struct gc_gendc_view *view, const uint8_t *component,

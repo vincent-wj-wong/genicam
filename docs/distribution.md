@@ -37,9 +37,11 @@ directory. The extracted header has SHA-256
 `5b656a413f4cdc347e80494b87f94b09ac925e391a9022edb7f028d996e35e4e`.
 [EMVA GenTL 1.6 header archive](https://www.emva.org/wp-content/uploads/GenTL_v1_6.zip)
 
-The SDK's C interfaces for GenDC and PFNC are `genicam/gendc.h` and
-`genicam/pfnc.h`. EMVA also provides optional PFNC identifiers and a C++
-GenDC reference header. [EMVA reference downloads](https://www.emva.org/standards-technology/genicam/genicam-downloads-archive/)
+Use `genicam/gendc.h` for GenDC, `genicam/pfnc.h` for pixel formats and
+layout, and `genicam/sfnc.h` for standard feature metadata. The development
+package also ships the EMVA compatibility header `genicam/standard/PFNC.h`
+with its original copyright and permission notice. EMVA provides the
+separate C++ GenDC reference header. [EMVA reference downloads](https://www.emva.org/standards-technology/genicam/genicam-downloads-archive/)
 
 ## Build packages
 

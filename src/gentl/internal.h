@@ -17,6 +17,7 @@ typedef uint8_t bool8_t;
 #define TL_MODEL		"GenICam Producer"
 #define TL_VERSION		"0.1.0"
 #define TL_STREAM_ID		"0"
+#define TL_DEVICE_DISPLAY_SIZE (2 * GC_TRANSPORT_NAME_SIZE + GC_TRANSPORT_ID_SIZE + 4)
 #define TL_MAX_INTERFACES	64
 #define TL_MAX_DEVICES		128
 #define TL_MAX_BUFFERS		1024

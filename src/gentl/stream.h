@@ -70,6 +70,7 @@ void tl_stream_events_destroy(struct tl_stream *stream);
 void tl_event_report(struct tl_stream *stream, int status);
 GC_ERROR tl_stream_info(struct tl_stream *stream, STREAM_INFO_CMD cmd,
 			INFO_DATATYPE *type, void *data, size_t *size);
+uint64_t tl_pixel_namespace(uint32_t code);
 void tl_buffer_state(struct tl_stream *stream, struct tl_buffer *buffer,
 		      enum buffer_state state);
 struct tl_buffer *tl_first_buffer(struct tl_stream *stream, enum buffer_state state);

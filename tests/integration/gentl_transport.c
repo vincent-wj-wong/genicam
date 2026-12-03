@@ -137,6 +137,7 @@ static int discover(const char *interface, struct gc_transport_device *found,
 	}
 	strcpy(found[0].id, "memory-camera");
 	strcpy(found[0].manufacturer, "Test");
+	strcpy(found[0].model, "Camera");
 	*count = 1;
 	return GC_OK;
 }
@@ -439,11 +440,14 @@ int main(void)
 	get_string(iface, TL_REG_DEV_VENDOR, "Test");
 	CHECK(IFOpenDevice(iface, "memory-camera", DEVICE_ACCESS_CONTROL, &device) == GC_ERR_SUCCESS);
 	check_module_xml(device, "DevicePort", "StreamSelector");
+	check_module_xml(device, "DevicePort", "DeviceDisplayName");
+	get_string(device, TL_REG_DEV_DISPLAY, "Test Camera (memory-camera)");
 	get_string(device, TL_REG_STREAM_ID, "0");
 	CHECK(GCRegisterEvent(device, EVENT_MODULE, &device_event) == GC_ERR_SUCCESS);
 	put_word(device, TL_REG_EVENT_NOTIFICATION, 1);
 	CHECK(DevOpenDataStream(device, "0", &stream) == GC_ERR_SUCCESS);
 	check_module_xml(stream, "StreamPort", "StreamAnnouncedBufferCount");
+	check_module_xml(stream, "StreamPort", "Name=\"EventBuffersDiscarded\"");
 	CHECK(DSGetNumFlows(stream, &count) == GC_ERR_SUCCESS && count == 2);
 	CHECK(GCRegisterEvent(stream, EVENT_NEW_BUFFER, &event) == GC_ERR_SUCCESS);
 	check_buffer_queue(stream, &event);

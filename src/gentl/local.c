@@ -261,6 +261,11 @@ static GC_ERROR device_read(struct tl_device *device, enum tl_local_register reg
 		size = sizeof(ticks);
 		rc = DevGetInfo(device, DEVICE_INFO_TIMESTAMP_FREQUENCY, NULL, &ticks, &size);
 		return rc ? rc : wide(out, ticks);
+	case TL_REG_DEV_DISPLAY:
+		size = TL_DEVICE_DISPLAY_SIZE;
+		rc = DevGetInfo(device, DEVICE_INFO_DISPLAYNAME, NULL, out->bytes, &size);
+		out->size = TL_DEVICE_DISPLAY_SIZE;
+		return rc;
 	case TL_REG_DEV_USER:
 	case TL_REG_DEV_VERSION:
 		size = sizeof(value);

@@ -52,7 +52,8 @@ int gc_camera_submit_frame(struct gc_camera *camera, const struct gc_frame *fram
 	slot.context = context;
 	switch (frame->payload_type) {
 	case GC_PAYLOAD_IMAGE:
-		rc = gc_image_layout(&slot.frame, &expected);
+		rc = camera->ops->image_layout ? camera->ops->image_layout(&slot.frame, &expected) :
+						 gc_image_layout(&slot.frame, &expected);
 		if (rc)
 			return rc;
 		if (frame->size != expected ||

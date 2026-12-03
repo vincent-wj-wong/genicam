@@ -41,6 +41,7 @@
     <pFeature>EventNewBufferData</pFeature>
     <pFeature>EventTransferEnd</pFeature>
     <pFeature>EventBufferTooSmall</pFeature>
+    <pFeature>EventBuffersDiscarded</pFeature>
     <pFeature>EventBuffersDiscardedProducerCount</pFeature>
   </Category>
 
@@ -93,6 +94,12 @@
     <Cachable>NoCache</Cachable>
     <Endianess>BigEndian</Endianess>
   </IntReg>
+
+  <Integer Name="EventBuffersDiscarded" NameSpace="Standard">
+    <EventID>0003</EventID>
+    <ImposedAccessMode>RO</ImposedAccessMode>
+    <Value>3</Value>
+  </Integer>
 
   <IntReg Name="EventBuffersDiscardedProducerCount" NameSpace="Standard">
     <EventID>0003</EventID>

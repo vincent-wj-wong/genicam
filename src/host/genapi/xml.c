@@ -16,6 +16,7 @@ struct xml_state {
 	XML_Parser parser;
 	struct gc_nodemap *map;
 	unsigned int depth;
+	unsigned int group_depth;
 	unsigned int node_depth;
 	unsigned int property_depth;
 	size_t current;
@@ -45,6 +46,8 @@ static const char *const type_names[] = {
 	[NODE_INT_CONVERTER] = "IntConverter",
 	[NODE_SWISS_KNIFE] = "SwissKnife",
 	[NODE_INT_SWISS_KNIFE] = "IntSwissKnife",
+	[NODE_PORT] = "Port",
+	[NODE_STRUCT_REG] = "StructReg",
 };
 
 static const char *const property_names[] = {
@@ -54,6 +57,14 @@ static const char *const property_names[] = {
 	[PROP_PADDRESS] = "pAddress",
 	[PROP_PORT] = "pPort",
 	[PROP_INDEX] = "pIndex",
+	[PROP_VALUE_INDEXED] = "ValueIndexed",
+	[PROP_PVALUE_INDEXED] = "pValueIndexed",
+	[PROP_VALUE_DEFAULT] = "ValueDefault",
+	[PROP_PVALUE_DEFAULT] = "pValueDefault",
+	[PROP_CHUNK_ID] = "ChunkID",
+	[PROP_PCHUNK_ID] = "pChunkID",
+	[PROP_SWAP_ENDIAN] = "SwapEndianess",
+	[PROP_EVENT_ID] = "EventID",
 	[PROP_LENGTH] = "Length",
 	[PROP_PLENGTH] = "pLength",
 	[PROP_ACCESS] = "AccessMode",
@@ -101,16 +112,16 @@ static unsigned int lookup(const char *name, const char *const *table,
 	unsigned int i;
 
 	for (i = 1; i < count; i++) {
-		if (!strcmp(name, table[i]))
+		if (table[i] && !strcmp(name, table[i]))
 			return i;
 	}
 	return 0;
 }
 
-static const char *find_name(const XML_Char **attrs)
+static const char *find_attribute(const XML_Char **attrs, const char *key)
 {
 	while (*attrs) {
-		if (!strcmp(local_name(attrs[0]), "Name"))
+		if (!strcmp(local_name(attrs[0]), key))
 			return attrs[1];
 		attrs += 2;
 	}
@@ -194,7 +205,48 @@ static int add_property(struct node *node, enum property_key key,
 		}
 	}
 	entry->key = key;
+	entry->value_set = 0;
 	node->count++;
+	return GC_OK;
+}
+
+static int set_property_attribute(struct xml_state *state, const XML_Char **attrs)
+{
+	const char *label = NULL;
+	size_t length;
+
+	state->property_name[0] = '\0';
+	switch (state->key) {
+	case PROP_VARIABLE:
+	case PROP_CONSTANT:
+		label = find_attribute(attrs, "Name");
+		if (!label)
+			return GC_PROTOCOL;
+		break;
+	case PROP_VALUE_INDEXED:
+	case PROP_PVALUE_INDEXED:
+		label = find_attribute(attrs, "Index");
+		if (!label)
+			return GC_PROTOCOL;
+		break;
+	case PROP_INDEX:
+		label = find_attribute(attrs, "Offset");
+		if (find_attribute(attrs, "pOffset")) {
+			if (label)
+				return GC_PROTOCOL;
+			state->key = PROP_DYNAMIC_INDEX;
+			label = find_attribute(attrs, "pOffset");
+		}
+		break;
+	default:
+		break;
+	}
+	if (!label)
+		return GC_OK;
+	length = strlen(label);
+	if (!length || length > MAX_NODE_NAME)
+		return GC_PROTOCOL;
+	memcpy(state->property_name, label, length + 1);
 	return GC_OK;
 }
 
@@ -203,8 +255,7 @@ static void XMLCALL start(void *context, const XML_Char *element,
 {
 	struct xml_state *state = context;
 	const char *name = local_name(element);
-	const char *label;
-	size_t length;
+	unsigned int node_level;
 	size_t parent = 0;
 	enum node_type type;
 	int rc;
@@ -219,16 +270,26 @@ static void XMLCALL start(void *context, const XML_Char *element,
 			fail_xml(state, GC_PROTOCOL);
 		return;
 	}
-	if (state->depth == 2 ||
-	    (state->depth == 3 && state->node_depth == 2 &&
-	     state->map->nodes[state->current].type == NODE_ENUM &&
-	     !strcmp(name, "EnumEntry"))) {
-		type = lookup(name, type_names, ARRAY_SIZE(type_names));
+	node_level = state->group_depth + 2;
+	if (state->depth == node_level && !strcmp(name, "Group")) {
+		state->group_depth++;
+		return;
+	}
+	if (state->depth == node_level ||
+	    (state->depth == node_level + 1 && state->node_depth == node_level &&
+	     ((state->map->nodes[state->current].type == NODE_ENUM &&
+	       !strcmp(name, "EnumEntry")) ||
+	      (state->map->nodes[state->current].type == NODE_STRUCT_REG &&
+	       !strcmp(name, "StructEntry"))))) {
+		type = state->depth == node_level ?
+		       lookup(name, type_names, ARRAY_SIZE(type_names)) :
+		       !strcmp(name, "StructEntry") ? NODE_MASKED_REG : NODE_ENTRY;
 		if (!type)
 			return;
-		if (state->depth == 3)
+		if (state->depth != node_level)
 			parent = state->current + 1;
-		rc = add_node(state->map, find_name(attrs), type, parent);
+		rc = add_node(state->map, type == NODE_STRUCT_REG ? "StructReg" :
+			      find_attribute(attrs, "Name"), type, parent);
 		if (rc) {
 			fail_xml(state, rc);
 			return;
@@ -242,15 +303,10 @@ static void XMLCALL start(void *context, const XML_Char *element,
 		return;
 	state->key = lookup(name, property_names, ARRAY_SIZE(property_names));
 	if (state->key) {
-		state->property_name[0] = '\0';
-		if (state->key == PROP_VARIABLE || state->key == PROP_CONSTANT) {
-			label = find_name(attrs);
-			length = label ? strlen(label) : 0;
-			if (!length || length > MAX_NODE_NAME) {
-				fail_xml(state, GC_PROTOCOL);
-				return;
-			}
-			memcpy(state->property_name, label, length + 1);
+		rc = set_property_attribute(state, attrs);
+		if (rc) {
+			fail_xml(state, rc);
+			return;
 		}
 		state->length = 0;
 		state->property_depth = state->depth;
@@ -279,7 +335,6 @@ static void XMLCALL end(void *context, const XML_Char *name)
 	const char *finish;
 	int rc;
 
-	(void)name;
 	if (state->depth == state->property_depth) {
 		begin = state->text;
 		finish = begin + state->length;
@@ -300,11 +355,14 @@ static void XMLCALL end(void *context, const XML_Char *name)
 		node = &state->map->nodes[state->current];
 		if (node->parent) {
 			state->current = node->parent - 1;
-			state->node_depth = 2;
+			state->node_depth = state->depth - 1;
 		} else {
 			state->node_depth = 0;
 		}
 	}
+	if (state->group_depth && state->depth == state->group_depth + 1 &&
+	    !strcmp(local_name(name), "Group"))
+		state->group_depth--;
 	state->depth--;
 }
 
@@ -364,22 +422,71 @@ static int compare_names(const void *a, const void *b)
 	return order ? order : (left > right) - (left < right);
 }
 
+static int inherit_register(struct node *entry, const struct node *reg)
+{
+	size_t own = entry->count;
+	size_t i;
+	size_t j;
+	int rc;
+
+	for (i = 0; i < reg->count; i++) {
+		const struct property *property = &reg->properties[i];
+
+		for (j = 0; j < own; j++) {
+			if (entry->properties[j].key == property->key)
+				break;
+		}
+		if (j != own)
+			continue;
+		rc = add_property(entry, property->key, property->name ? property->name : "",
+				  property->value, strlen(property->value));
+		if (rc)
+			return rc;
+	}
+	return GC_OK;
+}
+
+static int is_named_node(const struct node *node)
+{
+	return node->type != NODE_STRUCT_REG &&
+	       (!node->parent || node->type == NODE_MASKED_REG);
+}
+
 static int index_names(struct gc_nodemap *map)
 {
 	size_t count = 0;
+	size_t ports = 0;
 	size_t i;
+	int rc;
 
 	for (i = 0; i < map->count; i++)
-		count += !map->nodes[i].parent;
+		count += is_named_node(&map->nodes[i]);
 	if (!count)
 		return GC_OK;
 	map->by_name = malloc(count * sizeof(*map->by_name));
 	if (!map->by_name)
 		return GC_NOMEM;
 	for (i = 0; i < map->count; i++) {
-		if (!map->nodes[i].parent)
-			map->by_name[map->name_count++] = &map->nodes[i];
+		struct node *node = &map->nodes[i];
+
+		if (!is_named_node(node))
+			continue;
+		if (node->parent) {
+			rc = inherit_register(node, &map->nodes[node->parent - 1]);
+			if (rc)
+				return rc;
+		}
+		map->by_name[map->name_count++] = node;
+		if (node->type == NODE_PORT &&
+		    !gc_node_property(node, PROP_CHUNK_ID) &&
+		    !gc_node_property(node, PROP_PCHUNK_ID) &&
+		    !gc_node_property(node, PROP_EVENT_ID)) {
+			map->default_port = node->name;
+			ports++;
+		}
 	}
+	if (ports != 1)
+		map->default_port = NULL;
 	qsort(map->by_name, count, sizeof(*map->by_name), compare_names);
 	return GC_OK;
 }

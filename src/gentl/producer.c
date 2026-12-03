@@ -574,7 +574,7 @@ static GC_ERROR device_info(const struct gc_host_transport *transport,
 			      const struct gc_transport_device *info, struct tl_device *dev,
 			      DEVICE_INFO_CMD cmd, INFO_DATATYPE *type, void *data, size_t *size)
 {
-	char display[2 * GC_TRANSPORT_NAME_SIZE + GC_TRANSPORT_ID_SIZE + 4];
+	char display[TL_DEVICE_DISPLAY_SIZE];
 	char value[GC_TRANSPORT_NAME_SIZE] = { 0 };
 	uint64_t hz;
 

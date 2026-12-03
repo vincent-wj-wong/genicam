@@ -94,6 +94,7 @@ gc_add_component(common
 		src/common/frame_queue.c
 		src/common/log.c
 		src/common/pfnc.c
+		src/common/sfnc.c
 		src/common/status.c
 		src/gendc/container.c
 		src/gendc/flow.c
