@@ -1,5 +1,5 @@
 /* GenICam GenDC 1.2 sections 2.2 and 4.1, final linear containers. */
-#include <genicam/gendc.h>
+#include "internal.h"
 #include <genicam/pfnc.h>
 
 #include "common/internal.h"
@@ -166,7 +166,8 @@ static int read_part(const struct gc_gendc_view *view, const uint8_t *component,
 	return GC_OK;
 }
 
-int gc_gendc_open(const void *data, size_t size, struct gc_gendc_view *view)
+int gc_gendc_open_bounded(const void *data, size_t size, size_t descriptor_limit,
+			  struct gc_gendc_view *view)
 {
 	const uint8_t *bytes = data;
 	struct gc_gendc_component component;
@@ -184,7 +185,8 @@ int gc_gendc_open(const void *data, size_t size, struct gc_gendc_view *view)
 	if (!data || !view)
 		return GC_INVALID;
 	*view = (struct gc_gendc_view){ 0 };
-	if (size < CONTAINER_FIXED || memcmp(bytes, "GNDC", 4))
+	if (size < CONTAINER_FIXED || descriptor_limit < CONTAINER_FIXED ||
+	    memcmp(bytes, "GNDC", 4))
 		return GC_PROTOCOL;
 	if (bytes[4] != GC_GENDC_VERSION_MAJOR || gc_le16(bytes + 24))
 		return GC_UNSUPPORTED;
@@ -203,8 +205,8 @@ int gc_gendc_open(const void *data, size_t size, struct gc_gendc_view *view)
 		.version_minor = bytes[5],
 		.version_subminor = bytes[6],
 	};
-	if (data_offset < result.descriptor_size || data_offset > size ||
-	    data_size > size - (size_t)data_offset)
+	if (result.descriptor_size > descriptor_limit || data_offset < result.descriptor_size ||
+	    data_offset > size || data_size > size - (size_t)data_offset)
 		return GC_PROTOCOL;
 	result.data_offset = (size_t)data_offset;
 	result.data_size = (size_t)data_size;
@@ -229,6 +231,11 @@ int gc_gendc_open(const void *data, size_t size, struct gc_gendc_view *view)
 	}
 	*view = result;
 	return GC_OK;
+}
+
+int gc_gendc_open(const void *data, size_t size, struct gc_gendc_view *view)
+{
+	return gc_gendc_open_bounded(data, size, size, view);
 }
 
 int gc_gendc_get_component(const struct gc_gendc_view *view, uint32_t index,

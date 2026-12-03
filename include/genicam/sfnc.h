@@ -1,4 +1,4 @@
-/* GenICam SFNC 2.8 feature names used by the SDK examples. */
+/* GenICam SFNC 2.8 feature names used by the SDK. */
 #ifndef GENICAM_SFNC_H
 #define GENICAM_SFNC_H
 
@@ -16,5 +16,16 @@
 #define GC_SFNC_GENDC_FLOW_TABLE		"GenDCFlowMappingTable"
 #define GC_SFNC_ACQUISITION_START	"AcquisitionStart"
 #define GC_SFNC_ACQUISITION_STOP	"AcquisitionStop"
+
+#define GC_SFNC_DEVICE_RESET		"DeviceReset"
+#define GC_SFNC_FILE_SELECTOR		"FileSelector"
+#define GC_SFNC_FILE_OPEN_MODE		"FileOpenMode"
+#define GC_SFNC_FILE_OPERATION_SELECTOR	"FileOperationSelector"
+#define GC_SFNC_FILE_OPERATION_EXECUTE	"FileOperationExecute"
+#define GC_SFNC_FILE_OPERATION_STATUS	"FileOperationStatus"
+#define GC_SFNC_FILE_OPERATION_RESULT	"FileOperationResult"
+#define GC_SFNC_FILE_ACCESS_BUFFER	"FileAccessBuffer"
+#define GC_SFNC_FILE_ACCESS_OFFSET	"FileAccessOffset"
+#define GC_SFNC_FILE_ACCESS_LENGTH	"FileAccessLength"
 
 #endif /* GENICAM_SFNC_H */

@@ -1,7 +1,8 @@
 /* A memory transport exercises the GenTL 1.6 binding without GigE. */
-#include <GenTL.h>
 #include <genicam/gendc.h>
 
+#include "gentl/local.h"
+#include "gentl/stream.h"
 #include "host/internal.h"
 #include "host/transport.h"
 #include "osal/osal.h"
@@ -20,6 +21,8 @@
 } while (0)
 
 static const struct gc_host_transport mock;
+static int interface_present = 1;
+static int device_present = 1;
 
 /* GenDC 1.2 with two components in distinct flows. */
 static const uint8_t container[286] = {
@@ -113,6 +116,10 @@ static int interfaces(struct gc_transport_interface *found, size_t capacity,
 {
 	(void)timeout;
 	CHECK(capacity);
+	if (!interface_present) {
+		*count = 0;
+		return GC_OK;
+	}
 	found[0].transport = &mock;
 	strcpy(found[0].id, "memory-interface");
 	*count = 1;
@@ -122,8 +129,12 @@ static int interfaces(struct gc_transport_interface *found, size_t capacity,
 static int discover(const char *interface, struct gc_transport_device *found,
 		     size_t capacity, size_t *count, unsigned int timeout)
 {
-	(void)timeout;
 	CHECK(capacity && !strcmp(interface, "memory-interface"));
+	CHECK(timeout == 70 || timeout == 100);
+	if (!device_present) {
+		*count = 0;
+		return GC_OK;
+	}
 	strcpy(found[0].id, "memory-camera");
 	strcpy(found[0].manufacturer, "Test");
 	*count = 1;
@@ -156,17 +167,13 @@ static int stream_count(struct gc_device *device, uint32_t *count)
 static int stream_blob(struct gc_device *device, enum gc_stream_blob blob,
 			size_t offset, void *data, size_t *size)
 {
-	uint8_t table[32] = { 0 };
+	const uint64_t sizes[] = { 284, 2 };
+	uint8_t table[GC_GENDC_FLOW_TABLE_SIZE(2)];
 
 	(void)device;
 	if (blob != GC_STREAM_FLOW_TABLE)
 		return GC_NOT_FOUND;
-	gc_put_le16(table, 0x7000);
-	gc_put_le32(table + 4, sizeof(table));
-	table[8] = 1;
-	gc_put_le32(table + 12, 2);
-	gc_put_le64(table + 16, 284);
-	gc_put_le64(table + 24, 2);
+	CHECK(gc_gendc_encode_flow_table(table, sizeof(table), sizes, 2) == GC_OK);
 	if (offset > sizeof(table))
 		return GC_INVALID;
 	if (!data) {
@@ -206,6 +213,161 @@ static void acquire(DS_HANDLE stream, EVENT_HANDLE event, BUFFER_HANDLE buffer)
 	CHECK(DSStopAcquisition(stream, ACQ_STOP_FLAGS_DEFAULT) == GC_ERR_SUCCESS);
 }
 
+struct event_wait {
+	EVENT_HANDLE event;
+	GC_ERROR result;
+};
+
+static void wait_event(void *arg)
+{
+	struct event_wait *wait = arg;
+	EVENT_NEW_BUFFER_DATA result;
+	size_t size = sizeof(result);
+
+	wait->result = EventGetData(wait->event, &result, &size, GENTL_INFINITE);
+}
+
+static void check_waiter(struct tl_event *event)
+{
+	uint64_t deadline = osal_deadline(500);
+	unsigned int waiters;
+
+	do {
+		osal_mutex_lock(event->lock);
+		waiters = event->waiters;
+		osal_mutex_unlock(event->lock);
+		if (waiters)
+			return;
+		osal_msleep(1);
+	} while (osal_remaining_ms(deadline));
+	CHECK(waiters);
+}
+
+static void check_buffer_queue(DS_HANDLE stream, EVENT_HANDLE *registered)
+{
+	EVENT_HANDLE event = *registered;
+	struct event_wait wait = { .event = event };
+	struct osal_thread *thread;
+	EVENT_NEW_BUFFER_DATA result;
+	BUFFER_HANDLE buffers[3];
+	BUFFER_HANDLE reported;
+	size_t size;
+	uint32_t i;
+
+	size = sizeof(result);
+	CHECK(EventGetData(event, &result, &size, 5) == GC_ERR_TIMEOUT);
+	thread = osal_thread_create(wait_event, &wait);
+	CHECK(thread);
+	check_waiter(event);
+	CHECK(EventKill(event) == GC_ERR_SUCCESS);
+	osal_thread_join(thread);
+	CHECK(wait.result == GC_ERR_ABORT);
+
+	for (i = 0; i < ARRAY_SIZE(buffers); i++) {
+		CHECK(DSAllocAndAnnounceBuffer(stream, 16, NULL, &buffers[i]) == GC_ERR_SUCCESS);
+		CHECK(DSGetBufferID(stream, i, &reported) == GC_ERR_SUCCESS &&
+		      reported == buffers[i]);
+	}
+	CHECK(DSQueueBuffer(stream, buffers[2]) == GC_ERR_SUCCESS);
+	CHECK(DSQueueBuffer(stream, buffers[0]) == GC_ERR_SUCCESS);
+	CHECK(DSQueueBuffer(stream, buffers[1]) == GC_ERR_SUCCESS);
+	CHECK(DSFlushQueue(stream, ACQ_QUEUE_INPUT_TO_OUTPUT) == GC_ERR_SUCCESS);
+	for (i = 0; i < ARRAY_SIZE(buffers); i++) {
+		size = sizeof(result);
+		CHECK(EventGetData(event, &result, &size, 0) == GC_ERR_SUCCESS);
+		CHECK(result.BufferHandle == buffers[(i + 2) % ARRAY_SIZE(buffers)]);
+	}
+	CHECK(DSRevokeBuffer(stream, buffers[1], NULL, NULL) == GC_ERR_SUCCESS);
+	CHECK(DSGetBufferID(stream, 1, &reported) == GC_ERR_SUCCESS && reported == buffers[2]);
+	CHECK(DSRevokeBuffer(stream, buffers[0], NULL, NULL) == GC_ERR_SUCCESS);
+	CHECK(DSRevokeBuffer(stream, buffers[2], NULL, NULL) == GC_ERR_SUCCESS);
+
+	thread = osal_thread_create(wait_event, &wait);
+	CHECK(thread);
+	check_waiter(event);
+	CHECK(GCUnregisterEvent(stream, EVENT_NEW_BUFFER) == GC_ERR_SUCCESS);
+	osal_thread_join(thread);
+	CHECK(wait.result == GC_ERR_ABORT);
+	CHECK(GCRegisterEvent(stream, EVENT_NEW_BUFFER, registered) == GC_ERR_SUCCESS);
+}
+
+static void put_word(PORT_HANDLE port, enum tl_local_register reg, uint32_t value)
+{
+	uint8_t bytes[4];
+	size_t size = sizeof(bytes);
+
+	gc_put_be32(bytes, value);
+	CHECK(GCWritePort(port, reg * TL_LOCAL_STRIDE, bytes, &size) == GC_ERR_SUCCESS);
+}
+
+static void get_string(PORT_HANDLE port, enum tl_local_register reg, const char *expected)
+{
+	char value[GC_TRANSPORT_ID_SIZE];
+	size_t size = sizeof(value);
+
+	CHECK(GCReadPort(port, reg * TL_LOCAL_STRIDE, value, &size) == GC_ERR_SUCCESS);
+	CHECK(!strcmp(value, expected));
+}
+
+static void check_module_xml(PORT_HANDLE handle, const char *port, const char *feature)
+{
+	char name[64];
+	char *xml;
+	uint64_t length;
+	uint64_t address;
+	size_t size = sizeof(name);
+
+	CHECK(GCGetPortInfo(handle, PORT_INFO_PORTNAME, NULL, name, &size) == GC_ERR_SUCCESS);
+	CHECK(!strcmp(name, port));
+	size = sizeof(length);
+	CHECK(GCGetPortURLInfo(handle, 0, URL_INFO_FILE_SIZE, NULL, &length, &size) ==
+	      GC_ERR_SUCCESS && length && length < 65536);
+	size = sizeof(address);
+	CHECK(GCGetPortURLInfo(handle, 0, URL_INFO_FILE_REGISTER_ADDRESS, NULL, &address, &size) ==
+	      GC_ERR_SUCCESS);
+	xml = calloc(1, (size_t)length + 1);
+	CHECK(xml);
+	size = (size_t)length;
+	CHECK(GCReadPort(handle, address, xml, &size) == GC_ERR_SUCCESS);
+	CHECK(strstr(xml, feature) && strstr(xml, port));
+	free(xml);
+}
+
+static void check_event(EVENT_HANDLE event, uint64_t id, uint64_t value)
+{
+	uint8_t raw[32];
+	uint8_t data[8];
+	uint64_t number;
+	INFO_DATATYPE type;
+	size_t length = sizeof(raw);
+	size_t size = sizeof(number);
+
+	CHECK(EventGetData(event, raw, &length, 500) == GC_ERR_SUCCESS);
+	CHECK(EventGetDataInfo(event, raw, length, EVENT_DATA_NUMID, &type, &number, &size) ==
+	      GC_ERR_SUCCESS && type == INFO_DATATYPE_UINT64 && number == id);
+	size = sizeof(data);
+	CHECK(EventGetDataInfo(event, raw, length, EVENT_DATA_VALUE, &type, data, &size) ==
+	      GC_ERR_SUCCESS && type == INFO_DATATYPE_BUFFER && size == sizeof(data));
+	CHECK(gc_be64(data) == value);
+}
+
+static void check_feature_event(EVENT_HANDLE event, const char *feature, const char *value)
+{
+	uint8_t raw[128];
+	char text[64];
+	size_t size = sizeof(text);
+	size_t length = sizeof(raw);
+
+	CHECK(EventGetData(event, raw, &length, 0) == GC_ERR_SUCCESS);
+	CHECK(EventGetDataInfo(event, raw, length, EVENT_DATA_ID, NULL, text, &size) ==
+	      GC_ERR_SUCCESS && !strcmp(text, feature));
+	if (value) {
+		size = sizeof(text);
+		CHECK(EventGetDataInfo(event, raw, length, EVENT_DATA_VALUE, NULL, text, &size) ==
+		      GC_ERR_SUCCESS && !strcmp(text, value));
+	}
+}
+
 int main(void)
 {
 	TL_HANDLE system;
@@ -213,6 +375,12 @@ int main(void)
 	DEV_HANDLE device;
 	DS_HANDLE stream;
 	EVENT_HANDLE event;
+	EVENT_HANDLE system_event;
+	EVENT_HANDLE iface_event;
+	EVENT_HANDLE device_event;
+	EVENT_HANDLE stream_event;
+	EVENT_HANDLE invalidate;
+	EVENT_HANDLE change;
 	BUFFER_HANDLE buffer;
 	INFO_DATATYPE type;
 	uint32_t count;
@@ -227,10 +395,23 @@ int main(void)
 	char name[64];
 	uint8_t word[4];
 	uint8_t sha1[20];
+	uint8_t counter[8];
 
 	CHECK(GCInitLib() == GC_ERR_SUCCESS);
 	CHECK(TLOpen(&system) == GC_ERR_SUCCESS);
-	CHECK(TLUpdateInterfaceList(system, NULL, 100) == GC_ERR_SUCCESS);
+	check_module_xml(system, "TLPort", "InterfaceUpdateList");
+	CHECK(GCRegisterEvent(system, EVENT_MODULE, &system_event) == GC_ERR_SUCCESS);
+	CHECK(GCRegisterEvent(system, EVENT_FEATURE_INVALIDATE, &invalidate) == GC_ERR_SUCCESS);
+	CHECK(GCRegisterEvent(system, EVENT_FEATURE_CHANGE, &change) == GC_ERR_SUCCESS);
+	put_word(system, TL_REG_EVENT_NOTIFICATION, 2);
+	put_word(system, TL_REG_UPDATE, 1);
+	check_event(system_event, TL_EVENT_INTERFACE_LIST, 1);
+	check_feature_event(invalidate, "InterfaceSelector", NULL);
+	check_feature_event(change, "EventNotification", "Off");
+	get_string(system, TL_REG_IF_ID, "memory-interface");
+	size = sizeof(word);
+	CHECK(GCReadPort(system, TL_REG_EVENT_NOTIFICATION * TL_LOCAL_STRIDE, word, &size) ==
+	      GC_ERR_SUCCESS && !gc_be32(word));
 	size = sizeof(name);
 	CHECK(TLGetInterfaceID(system, 0, name, &size) == GC_ERR_SUCCESS);
 	CHECK(!strcmp(name, "memory-interface"));
@@ -243,20 +424,40 @@ int main(void)
 	      GC_ERR_SUCCESS && size == sizeof(sha1) && type == INFO_DATATYPE_BUFFER);
 	size = sizeof(name);
 	CHECK(GCGetPortURLInfo(iface, 0, URL_INFO_FILENAME, &type, name, &size) == GC_ERR_SUCCESS);
-	CHECK(!strcmp(name, "port.xml"));
+	CHECK(!strcmp(name, "interface.xml"));
 	size = sizeof(name);
 	CHECK(IFGetInfo(iface, INTERFACE_INFO_TLTYPE, &type, name, &size) == GC_ERR_SUCCESS);
 	CHECK(type == INFO_DATATYPE_STRING && !strcmp(name, "Custom"));
 
-	CHECK(IFUpdateDeviceList(iface, NULL, 100) == GC_ERR_SUCCESS);
+	check_module_xml(iface, "InterfacePort", "DeviceAccessStatus");
+	CHECK(GCRegisterEvent(iface, EVENT_MODULE, &iface_event) == GC_ERR_SUCCESS);
+	put_word(iface, TL_REG_EVENT_SELECTOR, TL_EVENT_DEVICE_LIST);
+	put_word(iface, TL_REG_EVENT_NOTIFICATION, 1);
+	put_word(iface, TL_REG_TIMEOUT, 70);
+	put_word(iface, TL_REG_UPDATE, 1);
+	check_event(iface_event, TL_EVENT_DEVICE_LIST, 1);
+	get_string(iface, TL_REG_DEV_VENDOR, "Test");
 	CHECK(IFOpenDevice(iface, "memory-camera", DEVICE_ACCESS_CONTROL, &device) == GC_ERR_SUCCESS);
+	check_module_xml(device, "DevicePort", "StreamSelector");
+	get_string(device, TL_REG_STREAM_ID, "0");
+	CHECK(GCRegisterEvent(device, EVENT_MODULE, &device_event) == GC_ERR_SUCCESS);
+	put_word(device, TL_REG_EVENT_NOTIFICATION, 1);
 	CHECK(DevOpenDataStream(device, "0", &stream) == GC_ERR_SUCCESS);
+	check_module_xml(stream, "StreamPort", "StreamAnnouncedBufferCount");
 	CHECK(DSGetNumFlows(stream, &count) == GC_ERR_SUCCESS && count == 2);
 	CHECK(GCRegisterEvent(stream, EVENT_NEW_BUFFER, &event) == GC_ERR_SUCCESS);
+	check_buffer_queue(stream, &event);
+	CHECK(GCRegisterEvent(stream, EVENT_MODULE, &stream_event) == GC_ERR_SUCCESS);
+	put_word(stream, TL_REG_EVENT_SELECTOR, TL_EVENT_TRANSFER_END);
+	put_word(stream, TL_REG_EVENT_NOTIFICATION, 2);
 
 	CHECK(DSAnnounceCompositeBuffer(stream, 2, segments, sizes, NULL, &buffer) ==
 	      GC_ERR_SUCCESS);
+	size = sizeof(counter);
+	CHECK(GCReadPort(stream, TL_REG_STREAM_ANNOUNCED * TL_LOCAL_STRIDE, counter, &size) ==
+	      GC_ERR_SUCCESS && gc_be64(counter) == 1);
 	acquire(stream, event, buffer);
+	check_event(stream_event, TL_EVENT_TRANSFER_END, 1);
 	CHECK(!memcmp(first, container, sizeof(first)));
 	CHECK(!memcmp(second, container + sizeof(first), sizeof(second)));
 	CHECK(DSGetNumBufferSegments(stream, buffer, &count) == GC_ERR_SUCCESS && count == 2);
@@ -272,6 +473,23 @@ int main(void)
 	size = sizeof(base);
 	CHECK(DSGetBufferSegmentInfo(stream, buffer, 1, SEGMENT_INFO_BASE, &type,
 				      &base, &size) == GC_ERR_SUCCESS && base == linear + 284);
+	size = sizeof(word);
+	CHECK(EventGetData(stream_event, word, &size, 0) == GC_ERR_TIMEOUT);
+	device_present = 0;
+	CHECK(IFUpdateDeviceList(iface, NULL, 100) == GC_ERR_SUCCESS);
+	check_event(device_event, TL_EVENT_DEVICE_LOST, 1);
+	check_event(iface_event, TL_EVENT_DEVICE_LIST, 0);
+	put_word(iface, TL_REG_EVENT_SELECTOR, TL_EVENT_INTERFACE_LOST);
+	put_word(iface, TL_REG_EVENT_NOTIFICATION, 1);
+	interface_present = 0;
+	CHECK(TLUpdateInterfaceList(system, NULL, 100) == GC_ERR_SUCCESS);
+	check_event(iface_event, TL_EVENT_INTERFACE_LOST, 1);
+	size = 0;
+	CHECK(EventGetData(invalidate, NULL, &size, 0) == GC_ERR_SUCCESS && !size);
+	CHECK(EventGetData(invalidate, NULL, &size, 0) == GC_ERR_TIMEOUT);
+	size = sizeof(counter);
+	CHECK(GCReadPort(stream, TL_REG_STREAM_STARTED * TL_LOCAL_STRIDE, counter, &size) ==
+	      GC_ERR_SUCCESS && gc_be64(counter) == 2);
 	CHECK(TLClose(system) == GC_ERR_SUCCESS);
 	CHECK(GCCloseLib() == GC_ERR_SUCCESS);
 	return EXIT_SUCCESS;

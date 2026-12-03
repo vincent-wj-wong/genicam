@@ -34,7 +34,8 @@ int gc_frame_queue_push(struct gc_frame_queue *queue, const struct gc_frame_slot
 	for (i = 0; i < queue->count; i++) {
 		if (queue->slots[tail].frame.data == slot->frame.data)
 			return GC_BUSY;
-		tail = (tail + 1) % queue->capacity;
+		if (++tail == queue->capacity)
+			tail = 0;
 	}
 	if (queue->count == queue->capacity)
 		return GC_BUFFER_SMALL;
@@ -48,7 +49,8 @@ int gc_frame_queue_pop(struct gc_frame_queue *queue, struct gc_frame_slot *slot)
 	if (!queue->count)
 		return GC_NOT_FOUND;
 	*slot = queue->slots[queue->head];
-	queue->head = (queue->head + 1) % queue->capacity;
+	if (++queue->head == queue->capacity)
+		queue->head = 0;
 	queue->count--;
 	return GC_OK;
 }

@@ -1,4 +1,4 @@
-/* GenICam GenDC 1.2 final containers in contiguous memory. */
+/* GenICam GenDC 1.2 containers and flow mapping tables. */
 #ifndef GENICAM_GENDC_H
 #define GENICAM_GENDC_H
 
@@ -8,6 +8,22 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#define GC_GENDC_MAX_FLOWS 65536U
+#define GC_GENDC_FLOW_TABLE_SIZE(count) (16U + 8U * (count))
+
+struct gc_gendc_flow_table {
+	const uint8_t *data;
+	uint32_t count;
+};
+
+/* The view borrows the complete table until its last use. */
+int gc_gendc_flow_table_open(const void *data, size_t size,
+			    struct gc_gendc_flow_table *table);
+int gc_gendc_flow_size(const struct gc_gendc_flow_table *table, uint32_t index,
+		       uint64_t *size);
+int gc_gendc_encode_flow_table(void *data, size_t size, const uint64_t *sizes,
+			       uint32_t count);
 
 #define GC_GENDC_VERSION_MAJOR 1
 #define GC_GENDC_VERSION_MINOR 2

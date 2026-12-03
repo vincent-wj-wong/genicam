@@ -41,6 +41,7 @@ int gc_camera_submit_frame(struct gc_camera *camera, const struct gc_frame *fram
 	struct gc_frame_slot slot;
 	struct gc_gendc_view view;
 	size_t expected;
+	int wake;
 	int rc;
 
 	if (!camera || !frame || !done || !frame->data || !frame->size ||
@@ -74,8 +75,12 @@ int gc_camera_submit_frame(struct gc_camera *camera, const struct gc_frame *fram
 		rc = GC_STOPPED;
 	else if (camera->sending == frame->data)
 		rc = GC_BUSY;
-	else
+	else {
+		wake = camera->polling && !camera->queue.count && camera->ops->wake;
 		rc = gc_frame_queue_push(&camera->queue, &slot);
+		if (!rc && wake)
+			camera->ops->wake(camera->context);
+	}
 	osal_mutex_unlock(camera->queue.lock);
 	return rc;
 }

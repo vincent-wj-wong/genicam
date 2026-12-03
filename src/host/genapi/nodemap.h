@@ -55,6 +55,10 @@ enum property_key {
 	PROP_ON,
 	PROP_OFF,
 	PROP_ENUM_ENTRY,
+	PROP_SYMBOLIC,
+	PROP_REPRESENTATION,
+	PROP_DISPLAY_NOTATION,
+	PROP_DISPLAY_PRECISION,
 	PROP_BIT,
 	PROP_MSB,
 	PROP_LSB,
@@ -83,12 +87,21 @@ struct gc_nodemap {
 	struct gc_device *device;
 	struct osal_mutex *lock;
 	struct node *nodes;
+	struct node **by_name;
+	size_t name_count;
 	size_t count;
 	size_t capacity;
+	int skip_bounds;
 };
 
 const char *gc_node_property(const struct node *node, enum property_key key);
 struct node *gc_node_find(struct gc_nodemap *map, const char *name);
+int gc_genapi_from_string(struct gc_nodemap *map, const char *name, const char *text,
+			   int verify);
+int gc_genapi_match(struct gc_nodemap *map, const char *name,
+		    int (*predicate)(void *context, const char *value),
+		    void *context, int *matches);
+int gc_genapi_integer_max(struct gc_nodemap *map, const char *name, int64_t *value);
 int gc_zip_xml(const uint8_t *zip, size_t size, void **xml, size_t *xml_size);
 int gc_eval_formula(const char *text, int integer,
 		    int (*resolve)(void *context, const char *name, size_t length,

@@ -2,10 +2,18 @@
 #include <genicam/gige/camera.h>
 
 #include "camera/internal.h"
+#include "server.h"
 
 static int poll_server(void *context, unsigned int timeout_ms)
 {
 	return gc_gige_server_poll(context, timeout_ms);
+}
+
+static void wake_server(void *context)
+{
+	struct gc_gige_server *server = context;
+
+	osal_wake_signal(server->wake);
 }
 
 static int send_frame(void *context, const struct gc_frame *frame)
@@ -20,6 +28,7 @@ static void close_server(void *context)
 
 static const struct gc_camera_ops ops = {
 	.poll = poll_server,
+	.wake = wake_server,
 	.send = send_frame,
 	.close = close_server,
 };
@@ -62,7 +71,8 @@ int gc_gige_camera_open(const struct gc_camera_config *config,
 	rc = gc_gige_server_open(&settings, &server);
 	if (rc)
 		return rc;
-	rc = gc_camera_create(&ops, server, capacity, camera);
+	server->wake = osal_wake_create();
+	rc = server->wake ? gc_camera_create(&ops, server, capacity, camera) : GC_NOMEM;
 	if (rc)
 		gc_gige_server_close(server);
 	return rc;

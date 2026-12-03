@@ -2,6 +2,9 @@
 #include "nodemap.h"
 
 #include <errno.h>
+#include <inttypes.h>
+#include <locale.h>
+#include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,16 +48,47 @@ static int parse_int(const char *text, int64_t *value)
 
 static int parse_double(const char *text, double *value)
 {
-	double result;
+	const char *separator = localeconv()->decimal_point;
+	const char *point;
+	char *local = NULL;
 	char *end;
+	size_t prefix;
+	size_t length;
+	double result;
+	int valid;
 
 	if (!text || !*text)
 		return GC_PROTOCOL;
+	point = strchr(text, '.');
+	if (*separator && strcmp(separator, ".") && point) {
+		length = strlen(separator);
+		prefix = (size_t)(point - text);
+		local = malloc(strlen(text) + length);
+		if (!local)
+			return GC_NOMEM;
+		memcpy(local, text, prefix);
+		memcpy(local + prefix, separator, length);
+		strcpy(local + prefix + length, point + 1);
+		text = local;
+	}
 	errno = 0;
 	result = strtod(text, &end);
-	if (errno || *end || end == text || !isfinite(result))
+	valid = !errno && end != text && !*end && isfinite(result);
+	free(local);
+	if (!valid)
 		return GC_PROTOCOL;
 	*value = result;
+	return GC_OK;
+}
+
+static int parse_boolean(const char *text, int64_t *value)
+{
+	if (!strcmp(text, "true") || !strcmp(text, "True") || !strcmp(text, "1"))
+		*value = 1;
+	else if (!strcmp(text, "false") || !strcmp(text, "False") || !strcmp(text, "0"))
+		*value = 0;
+	else
+		return GC_PROTOCOL;
 	return GC_OK;
 }
 
@@ -414,6 +448,7 @@ static int write_formula(struct gc_nodemap *map, struct node *node,
 static int read_int(struct gc_nodemap *map, struct node *node, unsigned int depth,
 		    int64_t *value)
 {
+	const char *literal;
 	double result;
 	int64_t on;
 	int64_t off;
@@ -438,6 +473,9 @@ static int read_int(struct gc_nodemap *map, struct node *node, unsigned int dept
 		return integer_property(map, node, PROP_VALUE, PROP_PVALUE, depth,
 					value);
 	case NODE_BOOLEAN:
+		literal = gc_node_property(node, PROP_VALUE);
+		if (literal && !gc_node_property(node, PROP_PVALUE))
+			return parse_boolean(literal, value);
 		rc = integer_property(map, node, PROP_VALUE, PROP_PVALUE, depth,
 				       value);
 		if (!rc)
@@ -488,10 +526,13 @@ static struct node *enum_entry(struct gc_nodemap *map, const struct node *node,
 	struct node *entry;
 	size_t i;
 
-	for (; *index < map->count; (*index)++) {
+	if (!*index)
+		*index = parent;
+	if (*index < map->count) {
 		entry = &map->nodes[*index];
 		if (entry->parent == parent)
 			return entry;
+		*index = map->count;
 	}
 	for (i = *index - map->count; i < node->count; i++, (*index)++) {
 		if (node->properties[i].key != PROP_ENUM_ENTRY)
@@ -501,6 +542,13 @@ static struct node *enum_entry(struct gc_nodemap *map, const struct node *node,
 			return entry;
 	}
 	return NULL;
+}
+
+static const char *entry_symbol(const struct node *entry)
+{
+	const char *symbol = gc_node_property(entry, PROP_SYMBOLIC);
+
+	return symbol ? symbol : entry->name;
 }
 
 static struct node *find_enum(struct gc_nodemap *map, const struct node *node,
@@ -513,7 +561,7 @@ static struct node *find_enum(struct gc_nodemap *map, const struct node *node,
 	for (; (entry = enum_entry(map, node, &index)); index++) {
 		if (read_int(map, entry, depth + 1, &current))
 			continue;
-		if (name ? !strcmp(name, entry->name) : current == value)
+		if (name ? !strcmp(name, entry_symbol(entry)) : current == value)
 			return entry;
 	}
 	return NULL;
@@ -537,7 +585,7 @@ static int write_int(struct gc_nodemap *map, struct node *node, unsigned int dep
 			return GC_UNSUPPORTED;
 		return write_formula(map, node, depth, (double)value);
 	case NODE_INTEGER:
-		rc = check_int_bounds(map, node, depth, value);
+		rc = map->skip_bounds ? GC_OK : check_int_bounds(map, node, depth, value);
 		if (rc)
 			return rc;
 		break;
@@ -647,7 +695,7 @@ static int write_float(struct gc_nodemap *map, struct node *node,
 	if (node->type == NODE_CONVERTER)
 		return write_formula(map, node, depth, value);
 	if (node->type == NODE_FLOAT) {
-		rc = check_float_bounds(map, node, depth, value);
+		rc = map->skip_bounds ? GC_OK : check_float_bounds(map, node, depth, value);
 		if (rc)
 			return rc;
 		name = gc_node_property(node, PROP_PVALUE);
@@ -804,8 +852,8 @@ int gc_feature_get_string(struct gc_nodemap *map, const char *name, char *value,
 		if (rc)
 			goto out;
 		entry = find_enum(map, node, NULL, number, depth);
-		rc = entry ? copy_string(value, capacity, entry->name,
-					 strlen(entry->name)) : GC_NOT_FOUND;
+		rc = entry ? copy_string(value, capacity, entry_symbol(entry),
+					 strlen(entry_symbol(entry))) : GC_NOT_FOUND;
 	} else if (node->type == NODE_STRING_REG) {
 		rc = get_reg_info(map, node, depth, &info);
 		if (!rc)
@@ -903,4 +951,289 @@ int gc_feature_execute(struct gc_nodemap *map, const char *name)
 out:
 	osal_mutex_unlock(map->lock);
 	return rc;
+}
+
+int gc_feature_set_register(struct gc_nodemap *map, const char *name, const void *data,
+			     size_t *size)
+{
+	struct reg_info info;
+	const struct node *node;
+	size_t length;
+	int rc;
+
+	if (!map || !name || !size)
+		return GC_INVALID;
+	osal_mutex_lock(map->lock);
+	node = gc_node_find(map, name);
+	rc = check_access(map, node, 0, 1);
+	if (!rc)
+		rc = node->type == NODE_REGISTER ? get_reg_info(map, node, 0, &info) :
+						 GC_UNSUPPORTED;
+	if (!rc) {
+		length = data ? *size : 0;
+		*size = info.length;
+		if (data)
+			rc = length != info.length ? GC_INVALID :
+			     gc_device_write(map->device, info.address, data, length);
+	}
+	osal_mutex_unlock(map->lock);
+	return rc;
+}
+
+int gc_feature_command_done(struct gc_nodemap *map, const char *name, int *done)
+{
+	const char *ref;
+	const struct node *node;
+	struct node *target;
+	int64_t command;
+	int64_t current;
+	int rc;
+
+	if (!map || !name || !done)
+		return GC_INVALID;
+	osal_mutex_lock(map->lock);
+	node = gc_node_find(map, name);
+	rc = check_access(map, node, 0, 0);
+	if (rc == GC_ACCESS)
+		rc = check_access(map, node, 0, 1);
+	if (rc)
+		goto out;
+	if (node->type != NODE_COMMAND) {
+		rc = GC_UNSUPPORTED;
+		goto out;
+	}
+	ref = gc_node_property(node, PROP_PVALUE);
+	target = ref ? gc_node_find(map, ref) : NULL;
+	if (!target) {
+		rc = GC_PROTOCOL;
+		goto out;
+	}
+	rc = integer_property(map, node, PROP_COMMAND, PROP_PCOMMAND, 0, &command);
+	if (rc)
+		goto out;
+	rc = read_int(map, target, 1, &current);
+	if (!rc)
+		*done = current != command;
+	else if (rc == GC_ACCESS && !check_access(map, target, 1, 1)) {
+		*done = 1;
+		rc = GC_OK;
+	}
+out:
+	osal_mutex_unlock(map->lock);
+	return rc;
+}
+
+int gc_genapi_integer_max(struct gc_nodemap *map, const char *name, int64_t *value)
+{
+	const struct node *node;
+	int rc;
+
+	osal_mutex_lock(map->lock);
+	node = gc_node_find(map, name);
+	rc = check_access(map, node, 0, 1);
+	if (!rc)
+		rc = integer_property(map, node, PROP_MAX, PROP_PMAX, 0, value);
+	osal_mutex_unlock(map->lock);
+	return rc;
+}
+
+static int parse_formatted_int(const struct node *node, const char *text,
+			       int64_t *value)
+{
+	const char *format = gc_node_property(node, PROP_REPRESENTATION);
+	unsigned int bytes[6];
+	unsigned long long number;
+	uint32_t ip;
+	size_t i;
+	int consumed = 0;
+	char *end;
+	int rc;
+
+	if (format && !strcmp(format, "IPV4Address")) {
+		rc = osal_ipv4_parse(text, &ip);
+		if (!rc)
+			*value = ip;
+		return rc;
+	}
+	if (format && !strcmp(format, "MACAddress")) {
+		if (strlen(text) != 17 ||
+		    sscanf(text, "%2x:%2x:%2x:%2x:%2x:%2x%n", &bytes[0], &bytes[1],
+			   &bytes[2], &bytes[3], &bytes[4], &bytes[5], &consumed) != 6 ||
+		    consumed != 17)
+			return GC_PROTOCOL;
+		*value = 0;
+		for (i = 0; i < ARRAY_SIZE(bytes); i++) {
+			if (bytes[i] > UINT8_MAX)
+				return GC_PROTOCOL;
+			*value = (*value << 8) | bytes[i];
+		}
+		return GC_OK;
+	}
+	if (text[0] != '0' || (text[1] != 'x' && text[1] != 'X'))
+		return parse_int(text, value);
+	errno = 0;
+	number = strtoull(text, &end, 16);
+	if (errno || *end || end - text < 3)
+		return GC_PROTOCOL;
+	*value = number <= INT64_MAX ? (int64_t)number :
+		 -1 - (int64_t)(UINT64_MAX - number);
+	return GC_OK;
+}
+
+static void format_int(const struct node *node, int64_t value, char *text, size_t size)
+{
+	const char *format = gc_node_property(node, PROP_REPRESENTATION);
+	uint64_t raw = (uint64_t)value;
+
+	if (format && !strcmp(format, "HexNumber"))
+		snprintf(text, size, "0x%" PRIx64, raw);
+	else if (format && !strcmp(format, "IPV4Address"))
+		osal_ipv4_format((uint32_t)value, text);
+	else if (format && !strcmp(format, "MACAddress"))
+		snprintf(text, size, "%02x:%02x:%02x:%02x:%02x:%02x",
+			 (unsigned int)(raw >> 40 & 0xff), (unsigned int)(raw >> 32 & 0xff),
+			 (unsigned int)(raw >> 24 & 0xff), (unsigned int)(raw >> 16 & 0xff),
+			 (unsigned int)(raw >> 8 & 0xff), (unsigned int)(raw & 0xff));
+	else
+		snprintf(text, size, "%" PRId64, value);
+}
+
+static void format_float(const struct node *node, double value, char *text, size_t size)
+{
+	const char *notation = gc_node_property(node, PROP_DISPLAY_NOTATION);
+	const char *format = "%.*g";
+	const char *separator = localeconv()->decimal_point;
+	size_t length = strlen(separator);
+	int64_t precision;
+	char *point;
+
+	if (parse_int(gc_node_property(node, PROP_DISPLAY_PRECISION), &precision) ||
+	    precision < 0 || precision > 1024)
+		precision = 6;
+	if (notation && !strcmp(notation, "Fixed"))
+		format = "%.*f";
+	else if (notation && !strcmp(notation, "Scientific"))
+		format = "%.*e";
+	snprintf(text, size, format, (int)precision, value);
+	if (length && strcmp(separator, ".") && (point = strstr(text, separator))) {
+		*point = '.';
+		memmove(point + 1, point + length, strlen(point + length) + 1);
+	}
+}
+
+int gc_genapi_from_string(struct gc_nodemap *map, const char *name, const char *text,
+			   int verify)
+{
+	enum gc_feature_type type;
+	struct node *node;
+	int64_t integer;
+	double real;
+	int rc;
+
+	rc = gc_feature_get_type(map, name, &type);
+	if (rc)
+		return rc;
+	switch (type) {
+	case GC_FEATURE_ENUMERATION:
+	case GC_FEATURE_STRING:
+		return gc_feature_set_string(map, name, text);
+	case GC_FEATURE_FLOAT:
+		rc = parse_double(text, &real);
+		break;
+	case GC_FEATURE_BOOLEAN:
+		rc = parse_boolean(text, &integer);
+		break;
+	case GC_FEATURE_INTEGER:
+		rc = parse_formatted_int(gc_node_find(map, name), text, &integer);
+		break;
+	default:
+		return GC_UNSUPPORTED;
+	}
+	if (rc)
+		return rc;
+	osal_mutex_lock(map->lock);
+	map->skip_bounds = !verify;
+	node = gc_node_find(map, name);
+	rc = type == GC_FEATURE_FLOAT ? write_float(map, node, 0, real) :
+					 write_int(map, node, 0, integer);
+	map->skip_bounds = 0;
+	osal_mutex_unlock(map->lock);
+	return rc;
+}
+
+static int match_enum(struct gc_nodemap *map, const char *name,
+		      int (*predicate)(void *context, const char *value),
+		      void *context)
+{
+	const struct node *node;
+	const struct node *entry;
+	const char *ref;
+	const char *access;
+	size_t index = 0;
+	int64_t implemented;
+	int rc = GC_OK;
+
+	osal_mutex_lock(map->lock);
+	node = gc_node_find(map, name);
+	for (; (entry = enum_entry(map, node, &index)); index++) {
+		access = gc_node_property(entry, PROP_IMPOSED_ACCESS);
+		if (access && !strcmp(access, "NI"))
+			continue;
+		ref = gc_node_property(entry, PROP_IMPLEMENTED);
+		if (ref) {
+			rc = read_int(map, gc_node_find(map, ref), 1, &implemented);
+			if (rc)
+				break;
+			if (!implemented)
+				continue;
+		}
+		rc = predicate(context, entry_symbol(entry));
+		if (rc)
+			break;
+	}
+	osal_mutex_unlock(map->lock);
+	return rc;
+}
+
+int gc_genapi_match(struct gc_nodemap *map, const char *name,
+		    int (*predicate)(void *context, const char *value),
+		    void *context, int *matches)
+{
+	char value[STRING_LIMIT + 1];
+	enum gc_feature_type type;
+	int64_t integer;
+	double real;
+	int rc;
+
+	*matches = 0;
+	rc = gc_feature_get_type(map, name, &type);
+	if (rc)
+		return rc;
+	switch (type) {
+	case GC_FEATURE_ENUMERATION:
+		rc = match_enum(map, name, predicate, context);
+		break;
+	case GC_FEATURE_STRING:
+		rc = gc_feature_get_string(map, name, value, sizeof(value));
+		break;
+	case GC_FEATURE_FLOAT:
+		rc = gc_feature_get_float(map, name, &real);
+		if (!rc)
+			format_float(gc_node_find(map, name), real, value, sizeof(value));
+		break;
+	case GC_FEATURE_BOOLEAN:
+	case GC_FEATURE_INTEGER:
+		rc = gc_feature_get_integer(map, name, &integer);
+		if (!rc)
+			format_int(gc_node_find(map, name), integer, value, sizeof(value));
+		break;
+	default:
+		return GC_UNSUPPORTED;
+	}
+	if (!rc && type != GC_FEATURE_ENUMERATION)
+		rc = predicate(context, value);
+	if (rc < 0)
+		return rc;
+	*matches = rc;
+	return GC_OK;
 }

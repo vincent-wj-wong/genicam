@@ -5,6 +5,7 @@
 
 struct gc_camera_ops {
 	int (*poll)(void *context, unsigned int timeout_ms);
+	void (*wake)(void *context);
 	int (*send)(void *context, const struct gc_frame *frame);
 	void (*close)(void *context);
 };

@@ -1,0 +1,22 @@
+/* GigE Vision 3.0.00 sections 25.4 and 36.62-36.70. */
+#ifndef GC_GIGE_WIRE_GVSP_GENDC_H
+#define GC_GIGE_WIRE_GVSP_GENDC_H
+
+#include "gvsp.h"
+
+#define GVSP_GENDC_DATA		8
+#define GVSP_GENDC_LEADER_SIZE	28
+#define GVSP_GENDC_DATA_SIZE	16
+#define GVSP_GENDC_TRAILER_SIZE	4
+
+#define GVSP_GENDC_HAS_PRELIM	(1U << 0)
+#define GVSP_GENDC_KIND_MASK	3
+#define GVSP_GENDC_FINAL		1
+#define GVSP_GENDC_MIXED	2
+#define GVSP_GENDC_PRELIM	3
+#define GVSP_GENDC_DESC_FIRST	(1U << 2)
+#define GVSP_GENDC_DESC_LAST	(1U << 3)
+#define GVSP_GENDC_FLOW_FIRST	(1U << 0)
+#define GVSP_GENDC_FLOW_LAST	(1U << 1)
+
+#endif /* GC_GIGE_WIRE_GVSP_GENDC_H */

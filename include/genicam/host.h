@@ -46,7 +46,7 @@ int gc_device_write_register(struct gc_device *device, uint64_t address,
 int gc_stream_open(struct gc_device *device, struct gc_stream **stream);
 int gc_stream_start(struct gc_stream *stream);
 int gc_stream_stop(struct gc_stream *stream);
-/* One receiver at a time. The caller owns frame->data. */
+/* One receiver at a time. The caller owns the storage and uses payload on success. */
 int gc_stream_receive(struct gc_stream *stream, struct gc_frame *frame,
 		      unsigned int timeout_ms);
 int gc_stream_get_stats(struct gc_stream *stream, struct gc_stream_stats *stats);
@@ -87,6 +87,10 @@ int gc_feature_set_string(struct gc_nodemap *map, const char *name,
 /* A NULL buffer queries the byte length. */
 int gc_feature_get_register(struct gc_nodemap *map, const char *name, void *data,
 			     size_t *size);
+/* A NULL buffer queries the writable byte length. */
+int gc_feature_set_register(struct gc_nodemap *map, const char *name, const void *data,
+			     size_t *size);
+int gc_feature_command_done(struct gc_nodemap *map, const char *name, int *done);
 int gc_feature_execute(struct gc_nodemap *map, const char *name);
 size_t gc_nodemap_count(const struct gc_nodemap *map);
 const char *gc_nodemap_name(const struct gc_nodemap *map, size_t index);

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<GufRuleSet xmlns="http://www.genicam.org/GenFwUpdate/Version_1_0"
+    SchemaMajorVersion="1" SchemaMinorVersion="0">
+  <Procedure Id="flash">
+    <FeatureWrite>
+      <FeatureName>UpdateMode</FeatureName><Value>7</Value><Verify>false</Verify>
+    </FeatureWrite>
+    <FeatureExecute>
+      <FeatureName>Prepare</FeatureName><MaximumExecutionTimeoutMs>500</MaximumExecutionTimeoutMs>
+    </FeatureExecute>
+    <FileUpload>
+      <FileName>payload/firmware.bin</FileName><DeviceFileName>Firmware</DeviceFileName>
+    </FileUpload>
+    <DeviceReset><DeviceDiscoveryDelayMs>15</DeviceDiscoveryDelayMs></DeviceReset>
+    <FeatureAssert>
+      <FeatureName>DeviceFirmwareVersion</FeatureName><AssertPattern>^2\.0$</AssertPattern>
+      <Message>Firmware version did not change.</Message>
+    </FeatureAssert>
+  </Procedure>
+  <Procedure Id="timeout">
+    <FeatureExecute>
+      <FeatureName>Prepare</FeatureName><MaximumExecutionTimeoutMs>0</MaximumExecutionTimeoutMs>
+    </FeatureExecute>
+  </Procedure>
+  <Procedure Id="assertion">
+    <FeatureAssert>
+      <FeatureName>DeviceFirmwareVersion</FeatureName><AssertPattern>^99$</AssertPattern>
+      <Message>Unexpected version.</Message>
+    </FeatureAssert>
+  </Procedure>
+  <Update ProcedureId="flash">
+    <Info>
+      <Entry Key="Description">Fake firmware</Entry>
+      <Entry Key="Description" Lang="de">Test-Firmware</Entry>
+      <Entry Key="Version">2.0</Entry>
+    </Info>
+    <Condition Feature="DeviceModelName">^U-test$</Condition>
+    <Condition Feature="FileSelector">^Firmware$</Condition>
+    <Condition Feature="DeviceRevision">^1\.1$</Condition>
+    <Condition Feature="UpdateFamily">^0x2a$</Condition>
+    <Condition Feature="SupportsUpdate">^1$</Condition>
+  </Update>
+  <Update ProcedureId="timeout">
+    <Info>
+      <Entry Key="Description" Lang="en">Timed command</Entry>
+      <Entry Key="Version">1</Entry>
+    </Info>
+  </Update>
+  <Update ProcedureId="assertion">
+    <Info>
+      <Entry Key="Description">Failing assertion</Entry>
+      <Entry Key="Version">1</Entry>
+    </Info>
+  </Update>
+  <Update ProcedureId="flash">
+    <Info>
+      <Entry Key="Description">Another model</Entry>
+      <Entry Key="Version">2.0</Entry>
+    </Info>
+    <Condition Feature="DeviceModelName">^Another$</Condition>
+  </Update>
+</GufRuleSet>

@@ -5,8 +5,8 @@
 #include <genicam/gige/event.h>
 
 #include "gige.h"
-#include "transport/gige/wire/event.h"
-#include "transport/gige/wire/gendc.h"
+#include "transport/gige/wire/gvcp.h"
+#include "transport/gige/wire/gvcp_event.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -30,8 +30,16 @@ static int interfaces(struct gc_transport_interface *out, size_t capacity,
 	rc = osal_ipv4_interfaces(list, capacity, &found);
 	if (!rc) {
 		for (i = 0; i < found; i++) {
+			const uint8_t *mac = list[i].mac;
+
 			out[i].transport = &gc_gige_transport;
 			osal_ipv4_format(list[i].address, out[i].id);
+			out[i].network = (struct gc_transport_network){
+				.mac = (uint64_t)gc_be16(mac) << 32 | gc_be32(mac + 2),
+				.address = list[i].address,
+				.netmask = list[i].netmask,
+				.gateway = list[i].gateway,
+			};
 		}
 		*count = found;
 	}
@@ -43,14 +51,18 @@ static int discover(const char *interface, struct gc_transport_device *devices,
 		     size_t capacity, size_t *count, unsigned int timeout)
 {
 	struct gc_gige_options options = { .interface = interface, .timeout_ms = timeout };
+	struct gc_transport_network *network;
 	struct gc_gige_device_info *found;
 	size_t i;
 	int rc;
 
 	found = calloc(capacity, sizeof(*found));
-	if (!found)
-		return GC_NOMEM;
-	rc = gc_gige_discover(&options, found, capacity, count);
+	network = calloc(capacity, sizeof(*network));
+	if (!found || !network) {
+		rc = GC_NOMEM;
+		goto out;
+	}
+	rc = gige_discover(&options, found, network, capacity, count);
 	if (rc && rc != GC_BUFFER_SMALL && rc != GC_NOT_FOUND)
 		goto out;
 	for (i = 0; i < *count; i++) {
@@ -60,8 +72,12 @@ static int discover(const char *interface, struct gc_transport_device *devices,
 		strcpy(devices[i].serial, found[i].serial);
 		strcpy(devices[i].version, found[i].device_version);
 		strcpy(devices[i].user_name, found[i].user_name);
+		devices[i].version_major = found[i].version_major;
+		devices[i].version_minor = found[i].version_minor;
+		devices[i].network = network[i];
 	}
 out:
+	free(network);
 	free(found);
 	return rc == GC_NOT_FOUND ? GC_OK : rc;
 }
@@ -99,6 +115,15 @@ static int timestamp_frequency(struct gc_device *device, uint64_t *hz)
 		return GC_NOT_FOUND;
 	*hz = dev->timestamp_hz;
 	return GC_OK;
+}
+
+static int legacy_port_big_endian(struct gc_device *device)
+{
+	uint32_t mode;
+
+	if (gc_device_read_register(device, GEV_DEVICE_MODE, &mode))
+		return 1;
+	return !!(mode & (UINT32_C(1) << 31));
 }
 
 static int read_identity(struct gc_device *device, int user_name, char *text, size_t size)
@@ -226,6 +251,8 @@ static void event_close(void *channel)
 
 const struct gc_host_transport gc_gige_transport = {
 	.type = GC_TRANSPORT_GEV,
+	.version_major = 1,
+	.version_minor = 2,
 	.name = "GEV",
 	.big_endian_port = 1,
 	.event_size = GC_GIGE_EVENT_RECORD_MAX,
@@ -236,6 +263,7 @@ const struct gc_host_transport gc_gige_transport = {
 	.timestamp_frequency = timestamp_frequency,
 	.read_identity = read_identity,
 	.read_url = read_url,
+	.legacy_port_big_endian = legacy_port_big_endian,
 	.stream_blob = stream_blob,
 	.chunk_next = chunk_next,
 	.event_open = event_open,

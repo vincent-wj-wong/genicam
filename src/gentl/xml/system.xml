@@ -1,0 +1,338 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- GenApi schema 1.1, GenTL SFNC 1.2 local system module. -->
+<RegisterDescription xmlns="http://www.genicam.org/GenApi/Version_1_1"
+    ModelName="GenicamSystem" VendorName="GenicamSDK" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="CC3BBA41-6865-5AE6-8EED-9F1199034241"
+    VersionGuid="2353B1CF-3221-53AB-9924-B2AF727C025D">
+  <Category Name="Root" NameSpace="Standard">
+    <pFeature>EventControl</pFeature>
+    <pFeature>EventData</pFeature>
+    <pFeature>SystemInformation</pFeature>
+    <pFeature>InterfaceEnumeration</pFeature>
+  </Category>
+
+  <Category Name="SystemInformation" NameSpace="Standard">
+    <pFeature>TLType</pFeature>
+    <pFeature>TLID</pFeature>
+    <pFeature>TLVendorName</pFeature>
+    <pFeature>TLModelName</pFeature>
+    <pFeature>TLVersion</pFeature>
+    <pFeature>TLPath</pFeature>
+    <pFeature>TLFileName</pFeature>
+    <pFeature>TLDisplayName</pFeature>
+    <pFeature>GenTLVersionMajor</pFeature>
+    <pFeature>GenTLVersionMinor</pFeature>
+    <pFeature>GenTLSFNCVersionMajor</pFeature>
+    <pFeature>GenTLSFNCVersionMinor</pFeature>
+  </Category>
+
+  <Category Name="InterfaceEnumeration" NameSpace="Standard">
+    <pFeature>InterfaceUpdateList</pFeature>
+    <pFeature>InterfaceUpdateTimeout</pFeature>
+    <pFeature>InterfaceSelector</pFeature>
+    <pFeature>InterfaceID</pFeature>
+    <pFeature>InterfaceDisplayName</pFeature>
+    <pFeature>GevInterfaceMACAddress</pFeature>
+    <pFeature>GevInterfaceDefaultIPAddress</pFeature>
+    <pFeature>GevInterfaceDefaultSubnetMask</pFeature>
+    <pFeature>GevInterfaceDefaultGateway</pFeature>
+  </Category>
+
+  <Category Name="EventControl" NameSpace="Standard">
+    <pFeature>EventSelector</pFeature>
+    <pFeature>EventNotification</pFeature>
+  </Category>
+
+  <Category Name="EventData" NameSpace="Standard">
+    <pFeature>EventInterfaceListChanged</pFeature>
+  </Category>
+
+  <Integer Name="InterfaceSelector" NameSpace="Standard">
+    <pValue>InterfaceSelectorReg</pValue>
+    <Min>0</Min>
+    <pMax>InterfaceSelectorMaximum</pMax>
+    <Inc>1</Inc>
+    <pSelected>InterfaceID</pSelected>
+    <pSelected>InterfaceDisplayName</pSelected>
+    <pSelected>GevInterfaceMACAddress</pSelected>
+    <pSelected>GevInterfaceDefaultIPAddress</pSelected>
+    <pSelected>GevInterfaceDefaultSubnetMask</pSelected>
+    <pSelected>GevInterfaceDefaultGateway</pSelected>
+  </Integer>
+
+  <IntReg Name="EventSelectorReg">
+    <Visibility>Invisible</Visibility>
+    <Address>0x2000</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="EventNotificationReg">
+    <Visibility>Invisible</Visibility>
+    <Address>0x3000</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="EventInterfaceListChanged" NameSpace="Standard">
+    <EventID>0000</EventID>
+    <Address>0</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>EventInterfaceListChangedPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="TLTypeReg">
+    <Visibility>Invisible</Visibility>
+    <Address>0x0</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="GevAvailable">
+    <Visibility>Invisible</Visibility>
+    <Address>0x1000</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="GenTLVersionMajor" NameSpace="Standard">
+    <Address>0xF000</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="GenTLVersionMinor" NameSpace="Standard">
+    <Address>0x10000</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="GenTLSFNCVersionMajor" NameSpace="Standard">
+    <Address>0x11000</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="GenTLSFNCVersionMinor" NameSpace="Standard">
+    <Address>0x12000</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="InterfaceUpdateTimeout" NameSpace="Standard">
+    <Address>0x7000</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+    <Unit>ms</Unit>
+  </IntReg>
+
+  <IntReg Name="InterfaceUpdateListCommand">
+    <Visibility>Invisible</Visibility>
+    <Address>0x6000</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="GevInterfaceMACAddress" NameSpace="Standard">
+    <pIsImplemented>GevAvailable</pIsImplemented>
+    <Address>0x16000</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+    <Representation>MACAddress</Representation>
+  </IntReg>
+
+  <IntReg Name="GevInterfaceDefaultIPAddress" NameSpace="Standard">
+    <pIsImplemented>GevAvailable</pIsImplemented>
+    <Address>0x17000</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+    <Representation>IPV4Address</Representation>
+  </IntReg>
+
+  <IntReg Name="GevInterfaceDefaultSubnetMask" NameSpace="Standard">
+    <pIsImplemented>GevAvailable</pIsImplemented>
+    <Address>0x18000</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+    <Representation>IPV4Address</Representation>
+  </IntReg>
+
+  <IntReg Name="GevInterfaceDefaultGateway" NameSpace="Standard">
+    <pIsImplemented>GevAvailable</pIsImplemented>
+    <Address>0x19000</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+    <Representation>IPV4Address</Representation>
+  </IntReg>
+
+  <IntReg Name="InterfaceSelectorReg">
+    <Visibility>Invisible</Visibility>
+    <Address>0x4000</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="InterfaceSelectorMaximum">
+    <Visibility>Invisible</Visibility>
+    <Address>0x5000</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <Command Name="InterfaceUpdateList" NameSpace="Standard">
+    <pValue>InterfaceUpdateListCommand</pValue>
+    <CommandValue>1</CommandValue>
+  </Command>
+
+  <Enumeration Name="EventSelector" NameSpace="Standard">
+    <EnumEntry Name="InterfaceListChanged"><Value>0</Value></EnumEntry>
+    <pValue>EventSelectorReg</pValue>
+    <pSelected>EventNotification</pSelected>
+  </Enumeration>
+
+  <Enumeration Name="EventNotification" NameSpace="Standard">
+    <EnumEntry Name="Off"><Value>0</Value></EnumEntry>
+    <EnumEntry Name="On"><Value>1</Value></EnumEntry>
+    <EnumEntry Name="Once"><Value>2</Value></EnumEntry>
+    <pValue>EventNotificationReg</pValue>
+  </Enumeration>
+
+  <Enumeration Name="TLType" NameSpace="Standard">
+    <EnumEntry Name="GigEVision"><Value>1</Value></EnumEntry>
+    <EnumEntry Name="USB3Vision"><Value>2</Value></EnumEntry>
+    <EnumEntry Name="Custom"><Value>4</Value></EnumEntry>
+    <EnumEntry Name="Mixed"><Value>3</Value></EnumEntry>
+    <pValue>TLTypeReg</pValue>
+  </Enumeration>
+
+  <StringReg Name="TLID" NameSpace="Standard">
+    <Address>0x8000</Address>
+    <Length>128</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+
+  <StringReg Name="TLVendorName" NameSpace="Standard">
+    <Address>0x9000</Address>
+    <Length>128</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+
+  <StringReg Name="TLModelName" NameSpace="Standard">
+    <Address>0xA000</Address>
+    <Length>128</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+
+  <StringReg Name="TLVersion" NameSpace="Standard">
+    <Address>0xB000</Address>
+    <Length>128</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+
+  <StringReg Name="TLPath" NameSpace="Standard">
+    <Address>0xC000</Address>
+    <Length>4096</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+
+  <StringReg Name="TLFileName" NameSpace="Standard">
+    <Address>0xD000</Address>
+    <Length>128</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+
+  <StringReg Name="TLDisplayName" NameSpace="Standard">
+    <Address>0xE000</Address>
+    <Length>128</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+
+  <StringReg Name="InterfaceID" NameSpace="Standard">
+    <Address>0x13000</Address>
+    <Length>128</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+
+  <StringReg Name="InterfaceDisplayName" NameSpace="Standard">
+    <Address>0x13000</Address>
+    <Length>128</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>TLPort</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+
+  <Port Name="TLPort"/>
+
+  <Port Name="EventInterfaceListChangedPort">
+    <EventID>0000</EventID>
+  </Port>
+</RegisterDescription>

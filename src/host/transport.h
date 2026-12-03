@@ -28,9 +28,17 @@ enum gc_stream_blob {
 
 struct gc_host_transport;
 
+struct gc_transport_network {
+	uint64_t mac;
+	uint32_t address;
+	uint32_t netmask;
+	uint32_t gateway;
+};
+
 struct gc_transport_interface {
 	const struct gc_host_transport *transport;
 	char id[GC_TRANSPORT_ID_SIZE];	/* Unique across the registry. */
+	struct gc_transport_network network;
 };
 
 struct gc_transport_device {
@@ -40,6 +48,9 @@ struct gc_transport_device {
 	char serial[GC_TRANSPORT_NAME_SIZE];
 	char version[GC_TRANSPORT_NAME_SIZE];
 	char user_name[GC_TRANSPORT_NAME_SIZE];
+	struct gc_transport_network network;
+	uint16_t version_major;
+	uint16_t version_minor;
 };
 
 struct gc_transport_chunk {
@@ -51,6 +62,8 @@ struct gc_transport_chunk {
 struct gc_host_transport {
 	enum gc_transport_type type;
 	const char *name;
+	uint16_t version_major;
+	uint16_t version_minor;
 	int big_endian_port;
 	size_t event_size;
 	int (*interfaces)(struct gc_transport_interface *interfaces, size_t capacity,
@@ -63,6 +76,7 @@ struct gc_host_transport {
 	int (*timestamp_frequency)(struct gc_device *device, uint64_t *hz);
 	int (*read_identity)(struct gc_device *device, int user_name, char *text, size_t size);
 	int (*read_url)(struct gc_device *device, uint32_t index, char *url, size_t size);
+	int (*legacy_port_big_endian)(struct gc_device *device);
 	/* NULL data queries remaining size. A read consumes the requested bytes. */
 	int (*stream_blob)(struct gc_device *device, enum gc_stream_blob blob,
 			    size_t offset, void *data, size_t *size);

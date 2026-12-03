@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RegisterDescription xmlns="http://www.genicam.org/GenApi/Version_1_1"
+    ModelName="UTest" VendorName="GenICam" StandardNameSpace="GEV"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="d3b7bcb0-cef8-45ea-848d-74d8a433116b"
+    VersionGuid="b3e3210d-257c-4d74-a732-16cc275785c2">
+  <String Name="DeviceModelName"><Value>U-test</Value></String>
+  <StringReg Name="DeviceFirmwareVersion">
+    <Address>0x10040</Address><Length>16</Length><AccessMode>RO</AccessMode><pPort>Device</pPort>
+  </StringReg>
+  <Integer Name="UpdateMode">
+    <pValue>ModeReg</pValue><Min>0</Min><Max>1</Max>
+  </Integer>
+  <IntReg Name="ModeReg">
+    <Address>0x10000</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess>
+  </IntReg>
+  <Command Name="Prepare">
+    <pValue>PrepareReg</pValue><CommandValue>1</CommandValue>
+  </Command>
+  <IntReg Name="PrepareReg">
+    <Address>0x10004</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess>
+  </IntReg>
+  <Enumeration Name="FileSelector">
+    <EnumEntry Name="Other"><Value>0</Value></EnumEntry>
+    <EnumEntry Name="FirmwareEntry"><Value>1</Value><Symbolic>Firmware</Symbolic></EnumEntry>
+    <pValue>FileReg</pValue>
+  </Enumeration>
+  <IntReg Name="FileReg">
+    <Address>0x10008</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess>
+  </IntReg>
+  <Enumeration Name="FileOpenMode">
+    <EnumEntry Name="Read"><Value>0</Value></EnumEntry>
+    <EnumEntry Name="Write"><Value>1</Value></EnumEntry>
+    <pValue>OpenModeReg</pValue>
+  </Enumeration>
+  <IntReg Name="OpenModeReg">
+    <Address>0x1000c</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess>
+  </IntReg>
+  <Enumeration Name="FileOperationSelector">
+    <EnumEntry Name="Open"><Value>1</Value></EnumEntry>
+    <EnumEntry Name="Write"><Value>2</Value></EnumEntry>
+    <EnumEntry Name="Close"><Value>3</Value></EnumEntry>
+    <pValue>OperationReg</pValue>
+  </Enumeration>
+  <IntReg Name="OperationReg">
+    <Address>0x10010</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess>
+  </IntReg>
+  <Command Name="FileOperationExecute">
+    <pValue>ExecuteReg</pValue><CommandValue>1</CommandValue>
+  </Command>
+  <IntReg Name="ExecuteReg">
+    <Address>0x10014</Address><Length>4</Length><AccessMode>WO</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess>
+  </IntReg>
+  <Enumeration Name="FileOperationStatus">
+    <EnumEntry Name="Success"><Value>0</Value></EnumEntry>
+    <EnumEntry Name="Failure"><Value>1</Value></EnumEntry>
+    <pValue>StatusReg</pValue>
+  </Enumeration>
+  <IntReg Name="StatusReg">
+    <Address>0x10018</Address><Length>4</Length><AccessMode>RO</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess>
+  </IntReg>
+  <IntReg Name="FileOperationResult">
+    <Address>0x1001c</Address><Length>4</Length><AccessMode>RO</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess>
+  </IntReg>
+  <IntReg Name="FileAccessOffset">
+    <Address>0x10020</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess>
+  </IntReg>
+  <Integer Name="FileAccessLength">
+    <pValue>LengthReg</pValue><Min>1</Min><Max>7</Max>
+  </Integer>
+  <IntReg Name="LengthReg">
+    <Address>0x10024</Address><Length>4</Length><AccessMode>RW</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess>
+  </IntReg>
+  <Register Name="FileAccessBuffer">
+    <Address>0x10030</Address><Length>16</Length><AccessMode>WO</AccessMode><pPort>Device</pPort>
+  </Register>
+  <Command Name="DeviceReset">
+    <pValue>ResetReg</pValue><CommandValue>1</CommandValue>
+  </Command>
+  <IntReg Name="ResetReg">
+    <Address>0x10050</Address><Length>4</Length><AccessMode>WO</AccessMode><pPort>Device</pPort><Endianess>BigEndian</Endianess>
+  </IntReg>
+  <Float Name="DeviceRevision"><Value>1.1</Value></Float>
+  <Boolean Name="SupportsUpdate"><Value>true</Value></Boolean>
+  <Integer Name="UpdateFamily"><Value>42</Value><Representation>HexNumber</Representation></Integer>
+  <Port Name="Device"/>
+</RegisterDescription>

@@ -31,6 +31,35 @@ static const uint8_t fixture[286] = {
 	[280] = 1, [281] = 2, [282] = 3, [283] = 4, [284] = 'X', [285] = 'Y',
 };
 
+static void test_flow_table(void)
+{
+	const uint64_t sizes[] = { 284, UINT64_C(0x123456789) };
+	const uint8_t fixture[] = {
+		0, 0x70, 0, 0, 32, 0, 0, 0,
+		1, 0, 0, 0, 2, 0, 0, 0,
+		0x1c, 1, 0, 0, 0, 0, 0, 0,
+		0x89, 0x67, 0x45, 0x23, 1, 0, 0, 0,
+	};
+	struct gc_gendc_flow_table view;
+	uint8_t bytes[sizeof(fixture)];
+	uint64_t value;
+	size_t i;
+
+	CHECK(gc_gendc_encode_flow_table(bytes, sizeof(bytes) - 1, sizes, 2) ==
+	      GC_BUFFER_SMALL);
+	CHECK(gc_gendc_encode_flow_table(bytes, sizeof(bytes), sizes, 2) == GC_OK);
+	CHECK(!memcmp(bytes, fixture, sizeof(bytes)));
+	for (i = 0; i < sizeof(fixture); i++)
+		CHECK(gc_gendc_flow_table_open(bytes, i, &view) == GC_PROTOCOL);
+	CHECK(gc_gendc_flow_table_open(bytes, sizeof(bytes), &view) == GC_OK);
+	CHECK(view.count == 2);
+	CHECK(gc_gendc_flow_size(&view, 0, &value) == GC_OK && value == sizes[0]);
+	CHECK(gc_gendc_flow_size(&view, 1, &value) == GC_OK && value == sizes[1]);
+	CHECK(gc_gendc_flow_size(&view, 2, &value) == GC_NOT_FOUND);
+	bytes[8]++;
+	CHECK(gc_gendc_flow_table_open(bytes, sizeof(bytes), &view) == GC_UNSUPPORTED);
+}
+
 int main(void)
 {
 	static const uint8_t pixels[] = { 17, 31, 0, 42, 59, 0, 0 };
@@ -62,6 +91,7 @@ int main(void)
 	size_t size;
 	size_t i;
 
+	test_flow_table();
 	CHECK(gc_gendc_open(fixture, sizeof(fixture), &view) == GC_OK);
 	CHECK(view.component_count == 2 && view.id == 23 && view.descriptor_size == 280);
 	CHECK(gc_gendc_get_component(&view, 0, &component) == GC_OK);

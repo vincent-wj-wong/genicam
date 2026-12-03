@@ -28,7 +28,7 @@ typedef void (*gc_camera_frame_done)(void *context, const struct gc_frame *frame
 /* A successful submission borrows the payload until the completion callback. */
 int gc_camera_submit_frame(struct gc_camera *camera, const struct gc_frame *frame,
 			    gc_camera_frame_done done, void *context);
-/* One service caller. Use a finite timeout when submitting from another task. */
+/* One service caller. A queued GigE frame wakes a pending poll. */
 int gc_camera_poll(struct gc_camera *camera, unsigned int timeout_ms);
 /* Join other callers before closing. Pending frames complete with GC_STOPPED. */
 void gc_camera_close(struct gc_camera *camera);

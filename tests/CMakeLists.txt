@@ -8,6 +8,7 @@ function(gc_add_test name source)
 endfunction()
 
 gc_add_test(gendc unit/gendc.c genicam::common)
+gc_add_test(log unit/log.c genicam::common)
 if(GC_BUILD_CAMERA)
 	gc_add_test(camera unit/camera.c genicam::camera)
 endif()
@@ -23,4 +24,18 @@ if(GC_BUILD_GENTL AND GC_BUILD_CAMERA AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	gc_add_test(gentl-integration integration/gentl.c genicam-gentl genicam::camera)
 	target_include_directories(genicam-gentl-integration SYSTEM PRIVATE "${GC_GENTL_INCLUDE_DIR}")
 	set_tests_properties(genicam-gentl-integration PROPERTIES RESOURCE_LOCK gev_control_port)
+endif()
+if(GC_BUILD_FWUPDATE AND GC_BUILD_CAMERA AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	gc_add_test(fwupdate-integration integration/fwupdate.c
+		genicam::fwupdate genicam::camera ZLIB::ZLIB)
+	target_compile_definitions(genicam-fwupdate-integration PRIVATE
+		FW_CAMERA_XML="${CMAKE_CURRENT_SOURCE_DIR}/data/fwupdate-camera.xml"
+		FW_CONTROL_XML="${CMAKE_CURRENT_SOURCE_DIR}/data/fwupdate-control.xml")
+endif()
+
+if(GC_BUILD_U3V_HOST)
+	gc_add_test(u3v-integration integration/u3v.c genicam::host)
+endif()
+if(GC_BUILD_U3V_CAMERA)
+	gc_add_test(u3v-camera-integration integration/u3v_camera.c genicam::camera)
 endif()

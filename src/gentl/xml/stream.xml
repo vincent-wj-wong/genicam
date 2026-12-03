@@ -1,0 +1,277 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- GenApi schema 1.1, GenTL SFNC 1.2 local stream module. -->
+<RegisterDescription xmlns="http://www.genicam.org/GenApi/Version_1_1"
+    ModelName="GenicamStream" VendorName="GenicamSDK" StandardNameSpace="None"
+    SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
+    MajorVersion="1" MinorVersion="0" SubMinorVersion="0"
+    ProductGuid="B258397B-D6CC-50DE-8A85-B4F543C6B859"
+    VersionGuid="3761DA70-6EC6-517C-B967-663CE19A6D3B">
+  <Category Name="Root" NameSpace="Standard">
+    <pFeature>EventControl</pFeature>
+    <pFeature>EventData</pFeature>
+    <pFeature>StreamInformation</pFeature>
+    <pFeature>BufferHandlingControl</pFeature>
+  </Category>
+
+  <Category Name="StreamInformation" NameSpace="Standard">
+    <pFeature>StreamID</pFeature>
+    <pFeature>StreamType</pFeature>
+  </Category>
+
+  <Category Name="BufferHandlingControl" NameSpace="Standard">
+    <pFeature>StreamBufferHandlingMode</pFeature>
+    <pFeature>StreamIsGrabbing</pFeature>
+    <pFeature>StreamAnnouncedBufferCount</pFeature>
+    <pFeature>StreamAnnounceBufferMinimum</pFeature>
+    <pFeature>StreamDeliveredFrameCount</pFeature>
+    <pFeature>StreamLostFrameCount</pFeature>
+    <pFeature>StreamInputBufferCount</pFeature>
+    <pFeature>StreamOutputBufferCount</pFeature>
+    <pFeature>StreamStartedFrameCount</pFeature>
+    <pFeature>PayloadSize</pFeature>
+    <pFeature>StreamBufferAlignment</pFeature>
+  </Category>
+
+  <Category Name="EventControl" NameSpace="Standard">
+    <pFeature>EventSelector</pFeature>
+    <pFeature>EventNotification</pFeature>
+  </Category>
+
+  <Category Name="EventData" NameSpace="Standard">
+    <pFeature>EventNewBufferData</pFeature>
+    <pFeature>EventTransferEnd</pFeature>
+    <pFeature>EventBufferTooSmall</pFeature>
+    <pFeature>EventBuffersDiscardedProducerCount</pFeature>
+  </Category>
+
+  <IntReg Name="EventSelectorReg">
+    <Visibility>Invisible</Visibility>
+    <Address>0x2000</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="EventNotificationReg">
+    <Visibility>Invisible</Visibility>
+    <Address>0x3000</Address>
+    <Length>4</Length>
+    <AccessMode>RW</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="EventNewBufferData" NameSpace="Standard">
+    <EventID>0000</EventID>
+    <Address>0</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>EventNewBufferDataPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="EventTransferEnd" NameSpace="Standard">
+    <EventID>0001</EventID>
+    <Address>0</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>EventTransferEndPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="EventBufferTooSmall" NameSpace="Standard">
+    <EventID>0002</EventID>
+    <Address>0</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>EventBufferTooSmallPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="EventBuffersDiscardedProducerCount" NameSpace="Standard">
+    <EventID>0003</EventID>
+    <Address>0</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>EventBuffersDiscardedPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="StreamTypeReg">
+    <Visibility>Invisible</Visibility>
+    <Address>0x0</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="StreamBufferHandlingModeReg">
+    <Visibility>Invisible</Visibility>
+    <Address>0x2D000</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="StreamIsGrabbingReg">
+    <Visibility>Invisible</Visibility>
+    <Address>0x35000</Address>
+    <Length>4</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="StreamAnnouncedBufferCount" NameSpace="Standard">
+    <Address>0x2C000</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="StreamAnnounceBufferMinimum" NameSpace="Standard">
+    <Address>0x2E000</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="StreamDeliveredFrameCount" NameSpace="Standard">
+    <Address>0x2F000</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="StreamLostFrameCount" NameSpace="Standard">
+    <Address>0x30000</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="StreamInputBufferCount" NameSpace="Standard">
+    <Address>0x31000</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="StreamOutputBufferCount" NameSpace="Standard">
+    <Address>0x32000</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="StreamStartedFrameCount" NameSpace="Standard">
+    <Address>0x33000</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="PayloadSize" NameSpace="Standard">
+    <Address>0x34000</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <IntReg Name="StreamBufferAlignment" NameSpace="Standard">
+    <Address>0x36000</Address>
+    <Length>8</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+    <Endianess>BigEndian</Endianess>
+  </IntReg>
+
+  <Boolean Name="StreamIsGrabbing" NameSpace="Standard">
+    <pValue>StreamIsGrabbingReg</pValue>
+    <OnValue>1</OnValue>
+    <OffValue>0</OffValue>
+  </Boolean>
+
+  <Enumeration Name="EventSelector" NameSpace="Standard">
+    <EnumEntry Name="NewBufferData"><Value>0</Value></EnumEntry>
+    <EnumEntry Name="TransferEnd"><Value>1</Value></EnumEntry>
+    <EnumEntry Name="BufferTooSmall"><Value>2</Value></EnumEntry>
+    <EnumEntry Name="BuffersDiscarded"><Value>3</Value></EnumEntry>
+    <pValue>EventSelectorReg</pValue>
+    <pSelected>EventNotification</pSelected>
+  </Enumeration>
+
+  <Enumeration Name="EventNotification" NameSpace="Standard">
+    <EnumEntry Name="Off"><Value>0</Value></EnumEntry>
+    <EnumEntry Name="On"><Value>1</Value></EnumEntry>
+    <EnumEntry Name="Once"><Value>2</Value></EnumEntry>
+    <pValue>EventNotificationReg</pValue>
+  </Enumeration>
+
+  <Enumeration Name="StreamType" NameSpace="Standard">
+    <EnumEntry Name="GigEVision"><Value>1</Value></EnumEntry>
+    <EnumEntry Name="USB3Vision"><Value>2</Value></EnumEntry>
+    <EnumEntry Name="Custom"><Value>4</Value></EnumEntry>
+    <pValue>StreamTypeReg</pValue>
+  </Enumeration>
+
+  <Enumeration Name="StreamBufferHandlingMode" NameSpace="Standard">
+    <EnumEntry Name="OldestFirst"><Value>0</Value></EnumEntry>
+    <pValue>StreamBufferHandlingModeReg</pValue>
+  </Enumeration>
+
+  <StringReg Name="StreamID" NameSpace="Standard">
+    <Address>0x2B000</Address>
+    <Length>128</Length>
+    <AccessMode>RO</AccessMode>
+    <pPort>StreamPort</pPort>
+    <Cachable>NoCache</Cachable>
+  </StringReg>
+
+  <Port Name="StreamPort"/>
+
+  <Port Name="EventNewBufferDataPort">
+    <EventID>0000</EventID>
+  </Port>
+
+  <Port Name="EventTransferEndPort">
+    <EventID>0001</EventID>
+  </Port>
+
+  <Port Name="EventBufferTooSmallPort">
+    <EventID>0002</EventID>
+  </Port>
+
+  <Port Name="EventBuffersDiscardedPort">
+    <EventID>0003</EventID>
+  </Port>
+</RegisterDescription>

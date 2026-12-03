@@ -1,5 +1,6 @@
 /* GenICam GenApi 2.1.1 node map, tested with XML schema 1.1. */
 #include "nodemap.h"
+#include "common/log.h"
 
 #include <ctype.h>
 #include <expat.h>
@@ -73,6 +74,10 @@ static const char *const property_names[] = {
 	[PROP_ON] = "OnValue",
 	[PROP_OFF] = "OffValue",
 	[PROP_ENUM_ENTRY] = "pEnumEntry",
+	[PROP_SYMBOLIC] = "Symbolic",
+	[PROP_REPRESENTATION] = "Representation",
+	[PROP_DISPLAY_NOTATION] = "DisplayNotation",
+	[PROP_DISPLAY_PRECISION] = "DisplayPrecision",
 	[PROP_BIT] = "Bit",
 	[PROP_MSB] = "MSB",
 	[PROP_LSB] = "LSB",
@@ -327,6 +332,12 @@ static int parse_xml(struct gc_nodemap *map, const void *xml, size_t size)
 	XML_SetCharacterDataHandler(state.parser, text);
 	XML_SetStartDoctypeDeclHandler(state.parser, doctype);
 	rc = XML_Parse(state.parser, xml, (int)size, XML_TRUE);
+	if (rc != XML_STATUS_OK)
+		gc_log_emit(GC_LOG_WARN, "genapi", "XML rejected at line %lu: %s",
+			    (unsigned long)XML_GetCurrentLineNumber(state.parser),
+			    XML_ErrorString(XML_GetErrorCode(state.parser)));
+	else if (!state.valid_root)
+		gc_log_emit(GC_LOG_WARN, "genapi", "XML has no GenApi root");
 	XML_ParserFree(state.parser);
 	if (state.status)
 		return state.status;
@@ -344,15 +355,51 @@ const char *gc_node_property(const struct node *node, enum property_key key)
 	return NULL;
 }
 
-struct node *gc_node_find(struct gc_nodemap *map, const char *name)
+static int compare_names(const void *a, const void *b)
 {
+	const struct node *left = *(struct node *const *)a;
+	const struct node *right = *(struct node *const *)b;
+	int order = strcmp(left->name, right->name);
+
+	return order ? order : (left > right) - (left < right);
+}
+
+static int index_names(struct gc_nodemap *map)
+{
+	size_t count = 0;
 	size_t i;
 
+	for (i = 0; i < map->count; i++)
+		count += !map->nodes[i].parent;
+	if (!count)
+		return GC_OK;
+	map->by_name = malloc(count * sizeof(*map->by_name));
+	if (!map->by_name)
+		return GC_NOMEM;
 	for (i = 0; i < map->count; i++) {
-		if (!map->nodes[i].parent && !strcmp(map->nodes[i].name, name))
-			return &map->nodes[i];
+		if (!map->nodes[i].parent)
+			map->by_name[map->name_count++] = &map->nodes[i];
 	}
-	return NULL;
+	qsort(map->by_name, count, sizeof(*map->by_name), compare_names);
+	return GC_OK;
+}
+
+struct node *gc_node_find(struct gc_nodemap *map, const char *name)
+{
+	size_t first = 0;
+	size_t end = map->name_count;
+
+	while (first < end) {
+		size_t mid = first + (end - first) / 2;
+
+		if (strcmp(map->by_name[mid]->name, name) < 0)
+			first = mid + 1;
+		else
+			end = mid;
+	}
+	if (first == map->name_count || strcmp(map->by_name[first]->name, name))
+		return NULL;
+	return map->by_name[first];
 }
 
 int gc_feature_get_type(struct gc_nodemap *map, const char *name,
@@ -425,6 +472,7 @@ void gc_nodemap_close(struct gc_nodemap *map)
 		}
 		free(map->nodes[i].properties);
 	}
+	free(map->by_name);
 	free(map->nodes);
 	osal_mutex_destroy(map->lock);
 	free(map);
@@ -470,17 +518,24 @@ int gc_nodemap_open_xml(struct gc_device *device, const void *data, size_t size,
 
 	if (size >= 4 && !memcmp(data, "PK\003\004", 4)) {
 		rc = gc_zip_xml(data, size, &unpacked, &size);
-		if (rc)
+		if (rc) {
+			gc_log_emit(GC_LOG_WARN, "genapi", "Could not extract device XML: %s",
+				    gc_status_string(rc));
 			goto out;
+		}
 		xml = unpacked;
 	}
 	rc = parse_xml(map, xml, xml_text_size(xml, size));
+	if (!rc)
+		rc = index_names(map);
 out:
 	free(unpacked);
-	if (rc)
+	if (rc) {
 		gc_nodemap_close(map);
-	else
+	} else {
 		*result = map;
+		gc_log_emit(GC_LOG_DEBUG, "genapi", "Loaded %zu nodes", map->count);
+	}
 	return rc;
 }
 

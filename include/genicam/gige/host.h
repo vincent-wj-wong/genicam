@@ -48,6 +48,12 @@ int gc_gige_discover(const struct gc_gige_options *options,
 int gc_gige_open(const struct gc_gige_options *options,
 		 struct gc_device **device);
 
+/* Read the device identity before firmware reset. */
+int gc_gige_get_mac(struct gc_device *device, uint64_t *mac);
+/* A NULL address broadcasts discovery on the selected or available interfaces. */
+int gc_gige_open_by_mac(const struct gc_gige_options *options, uint64_t mac,
+			struct gc_device **device);
+
 #ifdef __cplusplus
 }
 #endif
