@@ -2,17 +2,16 @@
 #include <genicam/pfnc.h>
 #include <genicam/sfnc.h>
 
-#define PFNC_INCLUDE_HELPERS 0
-#include <genicam/standard/PFNC.h>
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define GC_PFNC_FORMAT(symbol, name, code, family, bits, group, planes, subsample) \
-	_Static_assert(GC_PFNC_##symbol == family##_##name, #name);
-#include <genicam/standard/pfnc-formats.inc>
-#undef GC_PFNC_FORMAT
+_Static_assert(GC_PFNC_MONO10PACKED == 0x010c0004, "Mono10Packed");
+_Static_assert(GC_PFNC_MONO10P == 0x010a0046, "Mono10p");
+_Static_assert(GC_PFNC_COORD3D_ABC64F_PLANAR == 0x02c0012a, "Coord3D_ABC64f_Planar");
+_Static_assert(GC_PFNC_MONO32F == 0x0120012f, "Mono32f");
+_Static_assert(GC_PFNC_RGB32F == 0x02600130, "RGB32f");
+_Static_assert(GC_PFNC_BGR32F == 0x02600131, "BGR32f");
 
 #define CHECK(condition) do {						\
 	if (!(condition)) {						\

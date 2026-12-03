@@ -32,8 +32,8 @@ and 36.62–36.70.
 
 ## Standards coverage audit
 
-- The PFNC compatibility header and SDK catalog match all 288 IDs in the
-  current EMVA value list. The layout API reports storage sizes and strides
+- The SDK PFNC catalog matches all 288 IDs in the current EMVA value
+  list. The layout API reports storage sizes and strides
   for raw pixels. It also distinguishes the legacy GigE encoding namespace.
   Color conversion, demosaicing, and compressed-payload decoding are
   outside the image layout API. [EMVA PFNC 2.5](https://www.emva.org/wp-content/uploads/GenICam_PFNC_2_5.pdf) ·
